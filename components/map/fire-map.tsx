@@ -30,6 +30,7 @@ import {
   translate,
   translateConfidence,
 } from "@/lib/i18n";
+import { buildBurnedAreaTimeline } from "@/lib/progressive-burned-area";
 
 const FIRMS_LAYER_BY_SENSOR: Record<FirmsSensorId, string> = {
   VIIRS_NOAA20_NRT: "firms-noaa20",
@@ -174,6 +175,7 @@ function EffisBurnedAreaLayer({
   visible,
   opacity,
   selectedTime,
+  alerts,
   countryCode,
   countryBbox,
   language,
@@ -181,6 +183,7 @@ function EffisBurnedAreaLayer({
   visible: boolean;
   opacity: number;
   selectedTime: string | null;
+  alerts: FireAlert[];
   countryCode: CountryCode;
   countryBbox: [number, number, number, number];
   language: AppLanguage;
@@ -214,10 +217,11 @@ function EffisBurnedAreaLayer({
       return;
     }
 
-    const until = selectedTime ?? new Date().toISOString();
+    const selectedDay = (selectedTime ?? new Date().toISOString()).slice(0, 10);
+    const until = `${selectedDay}T23:59:59.999Z`;
     const key = [west, south, east, north]
       .map((coordinate) => coordinate.toFixed(3))
-      .concat(until)
+      .concat(selectedDay)
       .join(":");
     if (key === lastKey.current) return;
     lastKey.current = key;
@@ -254,46 +258,98 @@ function EffisBurnedAreaLayer({
     return () => window.clearTimeout(timer);
   }, [loadAreas]);
 
+  const displayedAreas = useMemo(
+    () => buildBurnedAreaTimeline(areas, alerts, selectedTime),
+    [alerts, areas, selectedTime],
+  );
+
   if (!visible) return null;
 
   return (
     <>
-      {areas.map((area) => (
+      {displayedAreas.map(({ area, polygons, state, detectionCount }) => (
         <Polygon
-          key={area.id}
+          key={`${area.id}-${state}`}
           positions={
-            area.polygons.length === 1
-              ? area.polygons[0]
-              : area.polygons.map((ring) => [ring])
+            polygons.length === 1
+              ? polygons[0]
+              : polygons.map((ring) => [ring])
           }
           pathOptions={{
-            color: "#8f725f",
-            weight: 1.4,
-            opacity: Math.min(1, opacity + 0.2),
-            fillColor: "#090807",
-            fillOpacity: opacity,
+            color: state === "progressive" ? "#4d3328" : "#8f725f",
+            weight: state === "progressive" ? 0 : 1.4,
+            opacity:
+              state === "progressive" ? 0 : Math.min(1, opacity + 0.2),
+            fillColor: state === "progressive" ? "#080706" : "#090807",
+            fillRule: state === "progressive" ? "nonzero" : "evenodd",
+            fillOpacity:
+              state === "progressive" ? Math.min(0.82, opacity + 0.12) : opacity,
           }}
         >
           <Tooltip direction="top" sticky>
-            <strong>{translate(language, "historicalFire")}</strong>
+            <strong>
+              {translate(
+                language,
+                state === "progressive"
+                  ? "progressiveBurnArea"
+                  : "historicalFire",
+              )}
+            </strong>
             <br />
             {[area.commune, area.province].filter(Boolean).join(" · ") ||
               getCountryName(countryCode, language)}
             <br />
-            {new Intl.DateTimeFormat(LANGUAGE_TAGS[language], {
-              day: "2-digit",
-              month: "long",
-              year: "numeric",
-            }).format(new Date(area.firedAt))}
-            {area.areaHectares !== null
-              ? ` · ${area.areaHectares.toLocaleString("fr-FR")} ha`
-              : ""}
-            <br />
-            {translate(language, "contourPoints", {
-              count: area.boundaryPointCount.toLocaleString(
-                LANGUAGE_TAGS[language],
-              ),
-            })}
+            {state === "progressive" ? (
+              <>
+                {selectedTime
+                  ? new Intl.DateTimeFormat(LANGUAGE_TAGS[language], {
+                      day: "2-digit",
+                      month: "long",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }).format(new Date(selectedTime))
+                  : ""}
+                <br />
+                {translate(language, "cumulativeThermalDetections", {
+                  count: detectionCount.toLocaleString(
+                    LANGUAGE_TAGS[language],
+                  ),
+                })}
+                <br />
+                {area.finalAt && area.areaHectares !== null
+                  ? translate(language, "effisReferencePerimeter", {
+                      area: area.areaHectares.toLocaleString(
+                        LANGUAGE_TAGS[language],
+                      ),
+                      date: new Intl.DateTimeFormat(LANGUAGE_TAGS[language], {
+                        day: "2-digit",
+                        month: "long",
+                        year: "numeric",
+                      }).format(new Date(area.finalAt)),
+                    })
+                  : translate(language, "effisReferenceUpdating")}
+              </>
+            ) : (
+              <>
+                {new Intl.DateTimeFormat(LANGUAGE_TAGS[language], {
+                  day: "2-digit",
+                  month: "long",
+                  year: "numeric",
+                }).format(new Date(area.firedAt))}
+                {area.areaHectares !== null
+                  ? ` · ${area.areaHectares.toLocaleString(
+                      LANGUAGE_TAGS[language],
+                    )} ha`
+                  : ""}
+                <br />
+                {translate(language, "contourPoints", {
+                  count: area.boundaryPointCount.toLocaleString(
+                    LANGUAGE_TAGS[language],
+                  ),
+                })}
+              </>
+            )}
           </Tooltip>
         </Polygon>
       ))}
@@ -446,6 +502,7 @@ export function FireMap({
         visible={visibleLayers.has("effis-burned-history")}
         opacity={zoneOpacity}
         selectedTime={selectedTime}
+        alerts={data.alerts}
         countryCode={data.region.code}
         countryBbox={data.region.bbox}
         language={language}

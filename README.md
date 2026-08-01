@@ -16,7 +16,8 @@ period, the interface reports that state instead of inventing data.
 - a cumulative view or a last-24-hours activity view;
 - live NASA FIRMS points coloured by recency and intensity;
 - historical burned-area polygons that remain visible in 24-hour mode and can
-  be disabled independently;
+  be disabled independently, with a progressive FIRMS footprint before the
+  consolidated EFFIS perimeter date;
 - Sentinel-2 visible and SWIR acquisitions on a time slider, including cloudy
   scenes so smoke and actual cover remain observable;
 - NASA GIBS and Meteosat raster layers;
@@ -66,6 +67,14 @@ Satellite anomalies are decision-support signals, not confirmation by emergency
 services. Pyro-SDIS is a training/evaluation dataset; it is not presented as a
 live camera. CNES JUFEO and PRODALIS remain visibly marked as restricted until
 an authorised operational endpoint is supplied.
+
+EFFIS exposes a consolidated perimeter together with its fire date and last
+update date, not a historical geometry for every slider frame. Before that last
+update date, the app therefore displays a progressive footprint made only from
+real cumulative FIRMS detections contained inside the EFFIS reference
+perimeter. This footprint is an observation proxy, not an official daily burned
+area measurement. At and after the EFFIS last-update date, the complete official
+geometry replaces it.
 
 ADS-B is also not exhaustive: an aircraft appears only when it broadcasts a
 position and that signal is captured by the community receiver network. Some
@@ -207,8 +216,9 @@ feed.
 - **Cumulative** progressively includes detections up to the selected
   timestamp.
 - **Last 24 h** limits activity points to the preceding 24 hours.
-- Historical burned polygons stay cumulative in both modes and have their own
-  layer switch.
+- Burned polygons stay cumulative in both modes and have their own layer
+  switch. Before the EFFIS last-update date they grow from cumulative FIRMS
+  detection footprints; afterwards the complete EFFIS geometry is displayed.
 - Moving the time slider never forces the user's map zoom or centre.
 - Selecting a point opens its source, acquisition time, confidence, FRP and
   coordinates.

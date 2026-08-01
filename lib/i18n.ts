@@ -131,6 +131,11 @@ const fr = {
   daysAgo: "{count} j",
   noFrp: "FRP non fournie",
   historicalFire: "Incendie historique · EFFIS",
+  progressiveBurnArea: "Empreinte thermique progressive · FIRMS",
+  cumulativeThermalDetections: "{count} détections thermiques cumulées",
+  effisReferencePerimeter:
+    "Référence EFFIS complète : {area} ha · mise à jour {date}",
+  effisReferenceUpdating: "Référence EFFIS encore en cours de mise à jour",
   contourPoints: "{count} points de contour · géométrie EFFIS intégrale",
   mapUnavailable: "Carte indisponible",
 } as const;
@@ -264,6 +269,11 @@ const en: Dictionary = {
   daysAgo: "{count} d",
   noFrp: "FRP unavailable",
   historicalFire: "Historical fire · EFFIS",
+  progressiveBurnArea: "Progressive thermal footprint · FIRMS",
+  cumulativeThermalDetections: "{count} cumulative thermal detections",
+  effisReferencePerimeter:
+    "Complete EFFIS reference: {area} ha · updated {date}",
+  effisReferenceUpdating: "EFFIS reference is still being updated",
   contourPoints: "{count} boundary points · full EFFIS geometry",
   mapUnavailable: "Map unavailable",
 };
@@ -394,6 +404,11 @@ const es: Dictionary = {
   daysAgo: "{count} d",
   noFrp: "FRP no disponible",
   historicalFire: "Incendio histórico · EFFIS",
+  progressiveBurnArea: "Huella térmica progresiva · FIRMS",
+  cumulativeThermalDetections: "{count} detecciones térmicas acumuladas",
+  effisReferencePerimeter:
+    "Referencia EFFIS completa: {area} ha · actualizada {date}",
+  effisReferenceUpdating: "La referencia EFFIS sigue actualizándose",
   contourPoints: "{count} puntos de contorno · geometría EFFIS completa",
   mapUnavailable: "Mapa no disponible",
 };
@@ -524,6 +539,11 @@ const it: Dictionary = {
   daysAgo: "{count} g",
   noFrp: "FRP non disponibile",
   historicalFire: "Incendio storico · EFFIS",
+  progressiveBurnArea: "Impronta termica progressiva · FIRMS",
+  cumulativeThermalDetections: "{count} rilevamenti termici cumulativi",
+  effisReferencePerimeter:
+    "Riferimento EFFIS completo: {area} ha · aggiornato {date}",
+  effisReferenceUpdating: "Il riferimento EFFIS è ancora in aggiornamento",
   contourPoints: "{count} punti di contorno · geometria EFFIS completa",
   mapUnavailable: "Mappa non disponibile",
 };
@@ -619,7 +639,7 @@ export const LAYER_COPY: Record<
     },
     "effis-burned-history": {
       label: "Historique des zones brûlées",
-      detail: "Périmètres officiels EFFIS",
+      detail: "Progression FIRMS puis périmètres EFFIS consolidés",
     },
     "aircraft-firefighting": {
       label: "Canadair & moyens de secours",
@@ -668,7 +688,7 @@ const translatedLayerRows = {
     noaa21: ["FIRMS · VIIRS NOAA-21", "Active fires at 375 m"],
     snpp: ["FIRMS · VIIRS S-NPP", "Active fires at 375 m"],
     modis: ["FIRMS · MODIS", "Active fires at 1 km"],
-    effis: ["Burned-area history", "Official EFFIS perimeters"],
+    effis: ["Burned-area history", "FIRMS progression, then consolidated EFFIS perimeters"],
     aircraftFire: ["Firefighting & rescue aircraft", "Identified water bombers and civil protection"],
     aircraftHelicopter: ["All helicopters", "Currently captured ADS-B rotorcraft"],
     aircraftCivil: ["Civil aviation", "Civil aircraft currently airborne"],
@@ -686,7 +706,7 @@ const translatedLayerRows = {
     noaa21: ["FIRMS · VIIRS NOAA-21", "Fuegos activos a 375 m"],
     snpp: ["FIRMS · VIIRS S-NPP", "Fuegos activos a 375 m"],
     modis: ["FIRMS · MODIS", "Fuegos activos a 1 km"],
-    effis: ["Histórico de áreas quemadas", "Perímetros oficiales EFFIS"],
+    effis: ["Histórico de áreas quemadas", "Progresión FIRMS y luego perímetros EFFIS consolidados"],
     aircraftFire: ["Aeronaves de extinción y rescate", "Bombarderos de agua y protección civil identificados"],
     aircraftHelicopter: ["Todos los helicópteros", "Rotorcraft ADS-B captados actualmente"],
     aircraftCivil: ["Aviación civil", "Aviones civiles actualmente en vuelo"],
@@ -704,7 +724,7 @@ const translatedLayerRows = {
     noaa21: ["FIRMS · VIIRS NOAA-21", "Incendi attivi a 375 m"],
     snpp: ["FIRMS · VIIRS S-NPP", "Incendi attivi a 375 m"],
     modis: ["FIRMS · MODIS", "Incendi attivi a 1 km"],
-    effis: ["Storico delle aree bruciate", "Perimetri ufficiali EFFIS"],
+    effis: ["Storico delle aree bruciate", "Progressione FIRMS, poi perimetri EFFIS consolidati"],
     aircraftFire: ["Aeromobili antincendio e soccorso", "Bombardieri d’acqua e protezione civile identificati"],
     aircraftHelicopter: ["Tutti gli elicotteri", "Rotorcraft ADS-B attualmente captati"],
     aircraftCivil: ["Aviazione civile", "Aerei civili attualmente in volo"],
