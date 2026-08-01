@@ -34,6 +34,7 @@ next-env.d.ts
 /tmp/
 /.tmp/
 /.playwright-cli/
+/.codex-run/
 /test-results/
 /playwright-report/
 

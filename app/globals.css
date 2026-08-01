@@ -2149,6 +2149,19 @@ input:focus-visible {
   box-shadow: 0 0 0 3px rgb(95 225 138 / 12%), 0 0 12px rgb(95 225 138 / 40%);
 }
 
+.service-pill-loading i {
+  background: #ffc15a;
+  box-shadow: 0 0 0 3px rgb(255 193 90 / 14%), 0 0 12px rgb(255 193 90 / 34%);
+  animation: service-pulse 1.15s ease-in-out infinite;
+}
+
+@keyframes service-pulse {
+  50% {
+    opacity: 0.42;
+    transform: scale(0.72);
+  }
+}
+
 .service-pill-error i {
   background: #ff5a54;
 }
@@ -2400,10 +2413,39 @@ input:focus-visible {
 .floating-window-control,
 .floating-timeline,
 .map-alert-card,
+.data-load-error,
 .live-map-notice {
   position: absolute;
   z-index: 1000;
   backdrop-filter: blur(14px);
+}
+
+.data-load-error {
+  top: 66px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 13px;
+  border: 1px solid rgb(255 90 84 / 48%);
+  border-radius: 9px;
+  background: rgb(35 12 13 / 92%);
+  color: #ffd8d5;
+  font-size: 11px;
+  transform: translateX(-50%);
+  box-shadow: 0 12px 34px rgb(0 0 0 / 38%);
+}
+
+.data-load-error button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 126 117 / 54%);
+  border-radius: 7px;
+  background: rgb(255 90 84 / 12%);
+  color: #fff;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 750;
 }
 
 .config-panel {

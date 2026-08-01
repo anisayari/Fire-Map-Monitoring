@@ -22,7 +22,14 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import type {
   AircraftPayload,
   DashboardPayload,
@@ -54,6 +61,7 @@ import {
   type RefreshPreferences,
   type RefreshSourceId,
 } from "@/components/dashboard/config-panels";
+import { buildUnavailablePayload } from "@/lib/dashboard-defaults";
 
 const FireMap = dynamic(
   () => import("@/components/map/fire-map").then((module) => module.FireMap),
@@ -201,9 +209,11 @@ async function requestAircraft(country: CountryCode) {
 
 function ServiceStrip({
   sources,
+  initializingSources,
   language,
 }: {
   sources: SourceStatus[];
+  initializingSources: ReadonlySet<string>;
   language: AppLanguage;
 }) {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
@@ -212,6 +222,7 @@ function ServiceStrip({
     missing: translate(language, "stateMissing"),
     restricted: translate(language, "stateRestricted"),
     error: translate(language, "stateError"),
+    loading: translate(language, "stateInitializing"),
   };
 
   return (
@@ -221,7 +232,11 @@ function ServiceStrip({
     >
       {headerServices.map((service) => {
         const source = sourceById.get(service.id);
-        const state = source?.state ?? "missing";
+        const sourceState = source?.state ?? "missing";
+        const state =
+          initializingSources.has(service.id) && sourceState !== "restricted"
+            ? "loading"
+            : sourceState;
         return (
           <span
             className={`service-pill service-pill-${state}`}
@@ -795,20 +810,37 @@ function FloatingTimeline({
   );
 }
 
-export function FireDashboard() {
+export function FireDashboard({
+  initialData,
+}: {
+  initialData: DashboardPayload;
+}) {
   const [days, setDays] = useState<DashboardRange>(30);
   const [countryCode, setCountryCode] =
     useState<CountryCode>(DEFAULT_COUNTRY_CODE);
   const [language, setLanguage] = useState<AppLanguage>("fr");
   const [refreshPreferences, setRefreshPreferences] =
     useState<RefreshPreferences>(DEFAULT_REFRESH_PREFERENCES);
-  const [data, setData] = useState<DashboardPayload | null>(null);
+  const [data, setData] = useState<DashboardPayload>(initialData);
   const [aircraftData, setAircraftData] = useState<AircraftPayload | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedAircraftId, setSelectedAircraftId] = useState<string | null>(null);
-  const [visibleLayers, setVisibleLayers] = useState<Set<string>>(new Set());
-  const [opacities, setOpacities] = useState<Record<string, number>>({});
+  const [visibleLayers, setVisibleLayers] = useState<Set<string>>(
+    () =>
+      new Set(
+        initialData.layers
+          .filter((layer) => layer.defaultVisible && !layer.disabled)
+          .map((layer) => layer.id),
+      ),
+  );
+  const [opacities, setOpacities] = useState<Record<string, number>>(() =>
+    Object.fromEntries(
+      initialData.layers.map((layer) => [layer.id, layer.defaultOpacity]),
+    ),
+  );
   const [loading, setLoading] = useState(true);
+  const [aircraftLoading, setAircraftLoading] = useState(true);
+  const [isDataPending, startDataTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [layersOpen, setLayersOpen] = useState(false);
   const [alertCardOpen, setAlertCardOpen] = useState(false);
@@ -846,6 +878,8 @@ export function FireDashboard() {
           parsed.country &&
           getCountry(parsed.country).code === parsed.country
         ) {
+          setLoading(true);
+          setAircraftLoading(true);
           setCountryCode(parsed.country);
         }
         if (
@@ -898,33 +932,35 @@ export function FireDashboard() {
 
   const applyPayload = useCallback(
     (payload: DashboardPayload) => {
-      recordIncomingAlerts(payload);
-      setData(payload);
-      setSelectedId((current) =>
-        payload.alerts.some((alert) => alert.id === current)
-          ? current
-          : payload.alerts[0]?.id ?? null,
-      );
-      const nextVisibleLayers = new Set(
-        payload.layers
-          .filter((layer) => layer.defaultVisible && !layer.disabled)
-          .map((layer) => layer.id),
-      );
-      if (timelineModeRef.current === "sentinel") {
-        nextVisibleLayers.add("sentinel-2-natural");
-        nextVisibleLayers.add("nasa-viirs");
-        nextVisibleLayers.delete("sentinel-2-swir");
-        nextVisibleLayers.delete("meteosat-frp");
-      }
-      setVisibleLayers(nextVisibleLayers);
-      setOpacities(
-        Object.fromEntries(
-          payload.layers.map((layer) => [layer.id, layer.defaultOpacity]),
-        ),
-      );
-      const moments = collectImageryMoments(payload);
-      setSelectedTime(moments.at(-1)?.acquiredAt ?? payload.generatedAt);
-      setIsPlaying(false);
+      startDataTransition(() => {
+        recordIncomingAlerts(payload);
+        setData(payload);
+        setSelectedId((current) =>
+          payload.alerts.some((alert) => alert.id === current)
+            ? current
+            : payload.alerts[0]?.id ?? null,
+        );
+        const nextVisibleLayers = new Set(
+          payload.layers
+            .filter((layer) => layer.defaultVisible && !layer.disabled)
+            .map((layer) => layer.id),
+        );
+        if (timelineModeRef.current === "sentinel") {
+          nextVisibleLayers.add("sentinel-2-natural");
+          nextVisibleLayers.add("nasa-viirs");
+          nextVisibleLayers.delete("sentinel-2-swir");
+          nextVisibleLayers.delete("meteosat-frp");
+        }
+        setVisibleLayers(nextVisibleLayers);
+        setOpacities(
+          Object.fromEntries(
+            payload.layers.map((layer) => [layer.id, layer.defaultOpacity]),
+          ),
+        );
+        const moments = collectImageryMoments(payload);
+        setSelectedTime(moments.at(-1)?.acquiredAt ?? payload.generatedAt);
+        setIsPlaying(false);
+      });
     },
     [recordIncomingAlerts],
   );
@@ -942,11 +978,13 @@ export function FireDashboard() {
     if (aircraftRefreshInFlightRef.current) {
       return aircraftRefreshInFlightRef.current;
     }
+    setAircraftLoading(true);
     const request = requestAircraft(countryCode)
       .then(applyAircraftPayload)
       .catch(() => undefined)
       .finally(() => {
         aircraftRefreshInFlightRef.current = null;
+        setAircraftLoading(false);
       });
     aircraftRefreshInFlightRef.current = request;
     return request;
@@ -955,11 +993,9 @@ export function FireDashboard() {
   const refreshDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
+    void refreshAircraft();
     try {
-      const [payload] = await Promise.all([
-        requestDashboard(days, countryCode),
-        refreshAircraft(),
-      ]);
+      const payload = await requestDashboard(days, countryCode);
       applyPayload(payload);
     } catch (caught) {
       setError(
@@ -985,7 +1021,7 @@ export function FireDashboard() {
         setError(
           caught instanceof Error
             ? caught.message
-            : translate(language, "unknownError"),
+            : "Dashboard request failed",
         );
       })
       .finally(() => {
@@ -994,7 +1030,7 @@ export function FireDashboard() {
     return () => {
       active = false;
     };
-  }, [applyPayload, countryCode, days, language]);
+  }, [applyPayload, countryCode, days]);
 
   useEffect(() => {
     let active = true;
@@ -1002,7 +1038,10 @@ export function FireDashboard() {
       .then((payload) => {
         if (active) applyAircraftPayload(payload);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setAircraftLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -1023,9 +1062,7 @@ export function FireDashboard() {
     return request;
   }, [countryCode, days, recordIncomingAlerts]);
 
-  const dashboardReady = Boolean(data);
   useEffect(() => {
-    if (!dashboardReady) return;
     const timers = (
       Object.entries(refreshPreferences) as Array<
         [RefreshSourceId, number]
@@ -1048,7 +1085,6 @@ export function FireDashboard() {
     country.coverage.firms,
     country.coverage.meteosat,
     country.coverage.sentinel,
-    dashboardReady,
     refreshPreferences,
     silentRefresh,
   ]);
@@ -1076,7 +1112,7 @@ export function FireDashboard() {
   ]);
 
   const imageryMoments = useMemo(
-    () => (data ? collectImageryMoments(data, timelineMode) : []),
+    () => collectImageryMoments(data, timelineMode),
     [data, timelineMode],
   );
   const effectiveSelectedTime =
@@ -1101,7 +1137,6 @@ export function FireDashboard() {
   }, [effectiveSelectedTime, imageryMoments, isPlaying]);
 
   const visibleAlerts = useMemo(() => {
-    if (!data) return [];
     const targetTime = new Date(
       effectiveSelectedTime ?? data.period.end,
     ).getTime();
@@ -1116,7 +1151,7 @@ export function FireDashboard() {
   }, [alertWindowMode, data, effectiveSelectedTime]);
 
   const selectedAlert =
-    data?.alerts.find((alert) => alert.id === selectedId) ?? null;
+    data.alerts.find((alert) => alert.id === selectedId) ?? null;
   const selectedAircraft =
     aircraftData?.aircraft.find((aircraft) => aircraft.id === selectedAircraftId) ??
     null;
@@ -1154,10 +1189,8 @@ export function FireDashboard() {
     setIsPlaying(false);
     timelineModeRef.current = mode;
     setTimelineMode(mode);
-    if (data) {
-      const nextMoments = collectImageryMoments(data, mode);
-      setSelectedTime(nextMoments.at(-1)?.acquiredAt ?? null);
-    }
+    const nextMoments = collectImageryMoments(data, mode);
+    setSelectedTime(nextMoments.at(-1)?.acquiredAt ?? null);
     if (mode !== "sentinel") return;
 
     setVisibleLayers((current) => {
@@ -1181,28 +1214,14 @@ export function FireDashboard() {
     setCenterRequest((value) => value + 1);
   };
 
-  if (!data && loading) {
-    return (
-      <main className="app-loading">
-        <Flame size={42} />
-        <LoaderCircle className="spin" size={28} />
-        <span>{translate(language, "init")}</span>
-      </main>
-    );
+  const initializingSources = new Set<string>();
+  if (loading || isDataPending) {
+    initializingSources.add("sentinel-2");
+    initializingSources.add("nasa-viirs");
+    initializingSources.add("effis-burned-history");
+    initializingSources.add("meteosat-frp");
   }
-
-  if (!data || error) {
-    return (
-      <main className="app-error">
-        <Flame size={42} />
-        <h1>{translate(language, "loadErrorTitle")}</h1>
-        <p>{error}</p>
-        <button onClick={() => void refreshDashboard()}>
-          {translate(language, "retry")}
-        </button>
-      </main>
-    );
-  }
+  if (aircraftLoading) initializingSources.add("adsb-aircraft");
 
   return (
     <main className="fullscreen-map-app">
@@ -1222,6 +1241,7 @@ export function FireDashboard() {
                 ]
               : data.sources
           }
+          initializingSources={initializingSources}
           language={language}
         />
         <div className="fullscreen-header-actions">
@@ -1286,6 +1306,15 @@ export function FireDashboard() {
           selectedTime={effectiveSelectedTime}
           language={language}
         />
+
+        {error ? (
+          <div className="data-load-error" role="alert">
+            <span>{translate(language, "loadErrorTitle")}</span>
+            <button onClick={() => void refreshDashboard()}>
+              {translate(language, "retry")}
+            </button>
+          </div>
+        ) : null}
 
         <div className="map-region-chip">
           <MapIcon size={15} />
@@ -1371,6 +1400,7 @@ export function FireDashboard() {
           onDaysChange={(nextDays) => {
             knownAlertIdsRef.current = null;
             setUnreadAlertIds(new Set());
+            setError(null);
             setLoading(true);
             setDays(nextDays);
           }}
@@ -1404,7 +1434,31 @@ export function FireDashboard() {
               setAlertCardOpen(false);
               setAircraftCardOpen(false);
               setAircraftData(null);
+              setError(null);
+              const nextInitialData = buildUnavailablePayload(
+                days,
+                getCountry(nextCountry),
+              );
+              setData(nextInitialData);
+              setVisibleLayers(
+                new Set(
+                  nextInitialData.layers
+                    .filter(
+                      (layer) => layer.defaultVisible && !layer.disabled,
+                    )
+                    .map((layer) => layer.id),
+                ),
+              );
+              setOpacities(
+                Object.fromEntries(
+                  nextInitialData.layers.map((layer) => [
+                    layer.id,
+                    layer.defaultOpacity,
+                  ]),
+                ),
+              );
               setLoading(true);
+              setAircraftLoading(true);
               setCountryCode(nextCountry);
             }}
             onRefreshChange={(source, minutes) =>
