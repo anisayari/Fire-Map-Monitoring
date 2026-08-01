@@ -43,6 +43,10 @@ const fr = {
   aircraftFirefighting: "Moyen de lutte / secours",
   helicopters: "Hélicoptère",
   civilAircraft: "Avion civil",
+  windAt10m: "Vent à 10 m",
+  windSpeed: "Vitesse",
+  windGusts: "Rafales",
+  windDirection: "Direction",
   center: "Centrer",
   satelliteEvolution: "Évolution satellite",
   sentinelEvolution: "Évolution Sentinel-2",
@@ -84,6 +88,7 @@ const fr = {
   refreshExplanation:
     "Chaque source peut déclencher une synchronisation selon sa propre cadence.",
   never: "Désactivée",
+  everySeconds: "Toutes les {count} s",
   everyMinutes: "Toutes les {count} min",
   everyHour: "Toutes les heures",
   everyHours: "Toutes les {count} h",
@@ -116,6 +121,8 @@ const fr = {
     "Les frontières nationales servent à filtrer les points dans le pays sélectionné.",
   sourceAdsbDescription:
     "Positions ADS-B ouvertes via adsb.lol : Canadair et moyens de secours identifiables, hélicoptères et aviation civile. Seuls les appareils qui émettent et sont captés apparaissent.",
+  sourceWindDescription:
+    "Champ de vent à 10 m issu des modèles météo actualisés d’Open-Meteo. Chaque trait indique la direction et l’intensité locales.",
   requiresKey: "Clé requise",
   publicAccess: "Accès public",
   restrictedAccess: "Accès restreint",
@@ -186,6 +193,10 @@ const en: Dictionary = {
   aircraftFirefighting: "Firefighting / rescue aircraft",
   helicopters: "Helicopter",
   civilAircraft: "Civil aircraft",
+  windAt10m: "Wind at 10 m",
+  windSpeed: "Speed",
+  windGusts: "Gusts",
+  windDirection: "Direction",
   center: "Center",
   satelliteEvolution: "Satellite evolution",
   sentinelEvolution: "Sentinel-2 evolution",
@@ -227,6 +238,7 @@ const en: Dictionary = {
   refreshExplanation:
     "Each source can trigger synchronization at its own interval.",
   never: "Disabled",
+  everySeconds: "Every {count} sec",
   everyMinutes: "Every {count} min",
   everyHour: "Every hour",
   everyHours: "Every {count} h",
@@ -259,6 +271,8 @@ const en: Dictionary = {
     "National boundaries are used to filter points to the selected country.",
   sourceAdsbDescription:
     "Open ADS-B positions from adsb.lol: identifiable firefighting/rescue aircraft, helicopters and civil aviation. Only broadcasting aircraft captured by the network appear.",
+  sourceWindDescription:
+    "10 m wind field from Open-Meteo’s updated weather models. Each streak shows local direction and intensity.",
   requiresKey: "Key required",
   publicAccess: "Public access",
   restrictedAccess: "Restricted access",
@@ -326,6 +340,10 @@ const es: Dictionary = {
   aircraftFirefighting: "Aeronave de extinción / rescate",
   helicopters: "Helicóptero",
   civilAircraft: "Avión civil",
+  windAt10m: "Viento a 10 m",
+  windSpeed: "Velocidad",
+  windGusts: "Ráfagas",
+  windDirection: "Dirección",
   center: "Centrar",
   satelliteEvolution: "Evolución satelital",
   sentinelEvolution: "Evolución Sentinel-2",
@@ -367,6 +385,7 @@ const es: Dictionary = {
   refreshExplanation:
     "Cada fuente puede iniciar una sincronización con su propio intervalo.",
   never: "Desactivada",
+  everySeconds: "Cada {count} s",
   everyMinutes: "Cada {count} min",
   everyHour: "Cada hora",
   everyHours: "Cada {count} h",
@@ -399,6 +418,8 @@ const es: Dictionary = {
     "Las fronteras nacionales filtran los puntos al país seleccionado.",
   sourceAdsbDescription:
     "Posiciones ADS-B abiertas mediante adsb.lol: medios de extinción/rescate identificables, helicópteros y aviación civil. Solo aparecen aparatos que emiten y son captados por la red.",
+  sourceWindDescription:
+    "Campo de viento a 10 m de los modelos meteorológicos actualizados de Open-Meteo. Cada trazo muestra la dirección e intensidad locales.",
   requiresKey: "Requiere clave",
   publicAccess: "Acceso público",
   restrictedAccess: "Acceso restringido",
@@ -466,6 +487,10 @@ const it: Dictionary = {
   aircraftFirefighting: "Aeromobile antincendio / soccorso",
   helicopters: "Elicottero",
   civilAircraft: "Aereo civile",
+  windAt10m: "Vento a 10 m",
+  windSpeed: "Velocità",
+  windGusts: "Raffiche",
+  windDirection: "Direzione",
   center: "Centra",
   satelliteEvolution: "Evoluzione satellitare",
   sentinelEvolution: "Evoluzione Sentinel-2",
@@ -507,6 +532,7 @@ const it: Dictionary = {
   refreshExplanation:
     "Ogni fonte può avviare una sincronizzazione con il proprio intervallo.",
   never: "Disattivato",
+  everySeconds: "Ogni {count} s",
   everyMinutes: "Ogni {count} min",
   everyHour: "Ogni ora",
   everyHours: "Ogni {count} h",
@@ -539,6 +565,8 @@ const it: Dictionary = {
     "I confini nazionali filtrano i punti nel paese selezionato.",
   sourceAdsbDescription:
     "Posizioni ADS-B aperte tramite adsb.lol: mezzi antincendio/soccorso identificabili, elicotteri e aviazione civile. Compaiono solo gli aeromobili che trasmettono e sono captati dalla rete.",
+  sourceWindDescription:
+    "Campo del vento a 10 m dai modelli meteo aggiornati di Open-Meteo. Ogni scia mostra direzione e intensità locali.",
   requiresKey: "Chiave necessaria",
   publicAccess: "Accesso pubblico",
   restrictedAccess: "Accesso limitato",
@@ -671,7 +699,11 @@ export const LAYER_COPY: Record<
     },
     "aircraft-civil": {
       label: "Aviation civile",
-      detail: "Avions civils actuellement en vol",
+      detail: "Avions civils et trajectoires ADS-B observées",
+    },
+    "wind-10m": {
+      label: "Vent au sol",
+      detail: "Vitesse, rafales et direction à 10 m · Open-Meteo",
     },
     "meteosat-frp": {
       label: "Meteosat FRP",
@@ -712,6 +744,7 @@ const translatedLayerRows = {
     aircraftFire: ["Firefighting & rescue aircraft", "Identified water bombers and civil protection"],
     aircraftHelicopter: ["All helicopters", "Currently captured ADS-B rotorcraft"],
     aircraftCivil: ["Civil aviation", "Civil aircraft currently airborne"],
+    wind: ["Surface wind", "10 m speed, gusts and direction · Open-Meteo"],
     frp: ["Meteosat FRP", "Fire radiative power"],
     risk: ["Meteosat fire risk", "Daily forecast"],
     dnbr: ["dNBR analysis", "Deferred calculation"],
@@ -730,6 +763,7 @@ const translatedLayerRows = {
     aircraftFire: ["Aeronaves de extinción y rescate", "Bombarderos de agua y protección civil identificados"],
     aircraftHelicopter: ["Todos los helicópteros", "Rotorcraft ADS-B captados actualmente"],
     aircraftCivil: ["Aviación civil", "Aviones civiles actualmente en vuelo"],
+    wind: ["Viento en superficie", "Velocidad, ráfagas y dirección a 10 m · Open-Meteo"],
     frp: ["Meteosat FRP", "Potencia radiativa del fuego"],
     risk: ["Riesgo Meteosat", "Previsión diaria"],
     dnbr: ["Análisis dNBR", "Cálculo diferido"],
@@ -748,6 +782,7 @@ const translatedLayerRows = {
     aircraftFire: ["Aeromobili antincendio e soccorso", "Bombardieri d’acqua e protezione civile identificati"],
     aircraftHelicopter: ["Tutti gli elicotteri", "Rotorcraft ADS-B attualmente captati"],
     aircraftCivil: ["Aviazione civile", "Aerei civili attualmente in volo"],
+    wind: ["Vento al suolo", "Velocità, raffiche e direzione a 10 m · Open-Meteo"],
     frp: ["Meteosat FRP", "Potenza radiativa degli incendi"],
     risk: ["Rischio Meteosat", "Previsione giornaliera"],
     dnbr: ["Analisi dNBR", "Calcolo differito"],
@@ -770,6 +805,7 @@ for (const language of ["en", "es", "it"] as const) {
     "aircraft-firefighting": { label: rows.aircraftFire[0], detail: rows.aircraftFire[1] },
     "aircraft-helicopters": { label: rows.aircraftHelicopter[0], detail: rows.aircraftHelicopter[1] },
     "aircraft-civil": { label: rows.aircraftCivil[0], detail: rows.aircraftCivil[1] },
+    "wind-10m": { label: rows.wind[0], detail: rows.wind[1] },
     "meteosat-frp": { label: rows.frp[0], detail: rows.frp[1] },
     "meteosat-risk": { label: rows.risk[0], detail: rows.risk[1] },
     "burned-area": { label: rows.dnbr[0], detail: rows.dnbr[1] },

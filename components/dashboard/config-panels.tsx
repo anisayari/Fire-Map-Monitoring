@@ -39,7 +39,7 @@ export const DEFAULT_REFRESH_PREFERENCES: RefreshPreferences = {
   "sentinel-2": 60,
   "meteosat-frp": 15,
   "effis-burned-history": 60,
-  "adsb-aircraft": 1,
+  "adsb-aircraft": 0.5,
 };
 
 const refreshSources = [
@@ -51,6 +51,7 @@ const refreshSources = [
 ] as const;
 
 const refreshOptions = [0, 1, 5, 10, 15, 30, 60, 360, 720, 1_440];
+const aircraftRefreshOptions = [0, 0.25, 0.5, 1, 5, 10, 15, 30, 60];
 const observationRanges: DashboardRange[] = [1, 7, 14, 30];
 
 function observationRangeLabel(
@@ -65,6 +66,9 @@ function observationRangeLabel(
 
 function refreshLabel(language: AppLanguage, minutes: number): string {
   if (minutes === 0) return translate(language, "never");
+  if (minutes < 1) {
+    return translate(language, "everySeconds", { count: minutes * 60 });
+  }
   if (minutes === 60) return translate(language, "everyHour");
   if (minutes > 60) {
     return translate(language, "everyHours", { count: minutes / 60 });
@@ -203,7 +207,10 @@ export function SettingsPanel({
                     onRefreshChange(source.id, Number(event.target.value))
                   }
                 >
-                  {refreshOptions.map((minutes) => (
+                  {(source.id === "adsb-aircraft"
+                    ? aircraftRefreshOptions
+                    : refreshOptions
+                  ).map((minutes) => (
                     <option value={minutes} key={minutes}>
                       {refreshLabel(language, minutes)}
                     </option>
@@ -296,6 +303,14 @@ const sourceGuides = [
     access: "publicAccess",
     href: "https://api.adsb.lol/",
     Icon: Plane,
+  },
+  {
+    id: "wind",
+    title: "Vent à 10 m · Open-Meteo",
+    description: "sourceWindDescription",
+    access: "publicAccess",
+    href: "https://open-meteo.com/en/docs",
+    Icon: CloudSun,
   },
   {
     id: "boundaries",

@@ -96,6 +96,7 @@ const layerIcons: Record<LayerKind, typeof Satellite> = {
   "aircraft-firefighting": Flame,
   "aircraft-helicopter": Plane,
   "aircraft-civil": Plane,
+  wind: CloudSun,
   "cnes-model": Satellite,
   camera: Database,
 };
@@ -898,9 +899,15 @@ export function FireDashboard({
           setDays(parsed.observationDays);
         }
         if (parsed.refresh) {
+          const migratedRefresh = {
+            ...parsed.refresh,
+            ...(parsed.refresh["adsb-aircraft"] === 1
+              ? { "adsb-aircraft": 0.5 }
+              : {}),
+          };
           setRefreshPreferences((current) => ({
             ...current,
-            ...parsed.refresh,
+            ...migratedRefresh,
           }));
         }
       }, 0);

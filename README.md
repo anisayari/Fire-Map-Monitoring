@@ -2,7 +2,8 @@
 
 Full-screen wildfire monitoring dashboard built with Next.js. It combines real
 NASA FIRMS detections, Sentinel-2 imagery from Google Earth Engine, NASA GIBS,
-Meteosat fire products and Copernicus EFFIS history in one time-aware map.
+Meteosat fire products, Copernicus EFFIS history, live ADS-B traffic and
+Open-Meteo wind fields in one time-aware map.
 
 The application does not generate demo detections or simulated satellite
 images. When a provider is unavailable or has no observation for the selected
@@ -22,8 +23,10 @@ period, the interface reports that state instead of inventing data.
   scenes so smoke and actual cover remain observable;
 - NASA GIBS and Meteosat raster layers;
 - click-to-inspect fire detections;
-- live ADS-B positions over France, split into identifiable firefighting/rescue
-  aircraft, helicopters and civil fixed-wing traffic;
+- live ADS-B positions and observed tracks over France, split into identifiable
+  firefighting/rescue aircraft, helicopters and civil fixed-wing traffic;
+- an adaptive 10 m wind field with real speed, gust and direction values for
+  the visible map extent;
 - unread notifications for newly returned FIRMS detections;
 - independent refresh preferences for NASA FIRMS, Sentinel-2, Meteosat and
   EFFIS;
@@ -59,6 +62,7 @@ stored locally and never sent to a third-party analytics service.
 | [Copernicus EFFIS](https://forest-fire.emergency.copernicus.eu/) | Historical burned-area perimeters | Public endpoint used by the project | Supported European countries |
 | [geoBoundaries](https://www.geoboundaries.org/) | Country outline used for precise point filtering | Public | Global ADM0 |
 | [adsb.lol](https://api.adsb.lol/) | Near-real-time crowdsourced ADS-B positions, registration, type, altitude and speed | Public ODbL API; contact the provider before production-scale use | France in the current catalog |
+| [Open-Meteo](https://open-meteo.com/en/docs) | Current 10 m wind speed, gusts and direction on an adaptive map grid | Public forecast API; review usage terms for production volume | All monitored countries |
 | [Pyro-SDIS](https://huggingface.co/datasets/pyronear/pyro-sdis) | Camera-image dataset reference for smoke-detection research | Public dataset, not a live feed | Dataset only |
 | [CNES JUFEO](https://geodes.cnes.fr/projects/jufeo/) | Listed as a relevant French fire-observation project | No open operational feed integrated | Restricted |
 | [PRODALIS / SDIS 40](https://www.sdis40.fr/) | Listed as a relevant Landes camera network | No open operational feed integrated | Restricted |
@@ -178,9 +182,10 @@ Each data source has a configurable refresh cadence under **Settings**:
 | Sentinel-2 | 60 minutes |
 | Meteosat | 15 minutes |
 | EFFIS burned-area history | 60 minutes |
-| ADS-B aircraft | 1 minute |
+| ADS-B aircraft | 30 seconds |
 
-Available choices range from 5 minutes to 24 hours, plus disabled. A source is
+Satellite/fire-source choices range from 1 minute to 24 hours, plus disabled;
+ADS-B additionally offers 15- and 30-second cadences. A source is
 automatically disabled when the selected country is outside the supported
 coverage declared by the catalog. Refresh requests are coalesced in the client,
 while server-side provider caches prevent unnecessary duplicate upstream
@@ -196,8 +201,13 @@ not push notifications when the tab is closed.
 The `GET /api/aircraft?country=FR` route queries four overlapping 250 NM areas,
 deduplicates aircraft by ICAO hex identifier, removes ground/stale positions and
 then applies the same precise French boundary filter used by fire detections.
-The result is cached server-side (30 seconds by default) so multiple browser
+The result is cached server-side (15 seconds by default) so multiple browser
 users do not multiply upstream calls.
+
+Every fresh coordinate is appended to an in-memory observed track retained for
+up to 90 minutes. These lines contain received ADS-B positions only: the app
+does not fabricate earlier flight paths and a server restart starts a new
+track. Marker movement is animated between received coordinates for legibility.
 
 Three independent map layers are available:
 
@@ -207,6 +217,19 @@ Three independent map layers are available:
 - **All helicopters**: ADS-B emitter category `A7` plus known rotorcraft type
   codes, including rescue helicopters when their transponder is visible;
 - **Civil aviation**: non-military, non-helicopter fixed-wing positions.
+
+All three layers are enabled by default. Each aircraft is drawn as an oriented
+icon with its accumulated observed track, matching the direction reported by
+ADS-B.
+
+## Wind field
+
+The **Surface wind** layer requests `GET /api/wind` whenever the visible map
+extent changes. The server samples a 9 × 7 grid inside the selected national
+boundary and returns current Open-Meteo `wind_speed_10m`,
+`wind_direction_10m` and `wind_gusts_10m` values. Grid density therefore stays
+useful at both national and local zoom levels. Animated streaks point towards
+the air-flow direction; clicking one shows the underlying real values.
 
 Selecting a marker shows callsign, registration, ICAO type, altitude, speed and
 position age. Firefighting classification is an open-data inference, not an
@@ -235,6 +258,7 @@ feed.
 | `GET /api/dashboard?days=30&country=FR` | Aggregated source status, alerts, imagery frames, layers and timeline data |
 | `GET /api/effis?country=FR&since=...&until=...` | Country- and observation-window-filtered EFFIS burned-area geometry |
 | `GET /api/aircraft?country=FR` | Live, deduplicated and country-filtered ADS-B aircraft positions |
+| `GET /api/wind?country=FR&bbox=5.5,43,7,44.5` | Current Open-Meteo 10 m wind vectors for the visible extent |
 | `GET /api/health` | Service readiness without returning credentials |
 
 Only ISO country codes in the curated catalog and bounded date windows are
@@ -264,12 +288,13 @@ credentials, private camera feeds or exported user data.
 ```text
 Browser (React + Leaflet)
   ├─ full-screen map, timeline, settings, translations, notifications
-  └─ /api/dashboard and /api/effis
+  └─ /api/dashboard, /api/effis, /api/aircraft and /api/wind
        ├─ NASA FIRMS / NASA GIBS
        ├─ Google Earth Engine / Sentinel-2
        ├─ Meteosat LSA SAF
        ├─ Copernicus EFFIS
        ├─ adsb.lol live aircraft
+       ├─ Open-Meteo surface wind
        └─ geoBoundaries country filter
 ```
 

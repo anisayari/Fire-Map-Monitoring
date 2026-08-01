@@ -7,6 +7,7 @@ import {
   MapContainer,
   Marker,
   Polygon,
+  Polyline,
   TileLayer,
   Tooltip,
   WMSTileLayer,
@@ -21,6 +22,8 @@ import type {
   LiveAircraft,
   LayerFrame,
   MapLayer,
+  WindPayload,
+  WindPoint,
 } from "@/lib/types";
 import type { AppLanguage, CountryCode } from "@/lib/countries";
 import { getCountryName } from "@/lib/countries";
@@ -157,7 +160,7 @@ function aircraftCategoryLabel(
   return translate(language, "civilAircraft");
 }
 
-function buildAircraftIcon(aircraft: LiveAircraft) {
+function buildAircraftIcon(aircraft: LiveAircraft, selected = false) {
   const color = aircraftColor(aircraft);
   const rotation = aircraft.trackDegrees ?? 0;
   const symbol = aircraft.isHelicopter
@@ -165,9 +168,22 @@ function buildAircraftIcon(aircraft: LiveAircraft) {
     : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16v-2l-8-5V3.5C13 2.67 12.33 2 11.5 2S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg>`;
   return L.divIcon({
     className: "aircraft-marker-shell",
-    html: `<span class="aircraft-marker ${aircraft.isFirefighting ? "is-firefighting" : aircraft.isHelicopter ? "is-helicopter" : "is-civil"}" style="--aircraft-color:${color};--aircraft-track:${rotation}deg">${symbol}</span>`,
-    iconSize: [38, 38],
-    iconAnchor: [19, 19],
+    html: `<span class="aircraft-marker ${selected ? "is-selected" : "is-compact"} ${aircraft.isFirefighting ? "is-firefighting" : aircraft.isHelicopter ? "is-helicopter" : "is-civil"}" style="--aircraft-color:${color};--aircraft-track:${rotation}deg">${symbol}</span>`,
+    iconSize: selected ? [38, 38] : [28, 28],
+    iconAnchor: selected ? [19, 19] : [14, 14],
+  });
+}
+
+function buildWindIcon(point: WindPoint, opacity: number) {
+  const towardDegrees = (point.directionDegrees + 180) % 360;
+  const intensity = clamp(point.speedKmh / 55, 0.25, 1);
+  const length = 16 + intensity * 18;
+  const duration = 1.6 - intensity * 0.7;
+  return L.divIcon({
+    className: "wind-marker-shell",
+    html: `<span class="wind-vector" style="--wind-direction:${towardDegrees}deg;--wind-opacity:${opacity};--wind-length:${length}px;--wind-duration:${duration}s"><i></i></span>`,
+    iconSize: [36, 20],
+    iconAnchor: [18, 10],
   });
 }
 
@@ -361,6 +377,101 @@ function EffisBurnedAreaLayer({
   );
 }
 
+const WIND_ATTRIBUTION =
+  'Données météo © <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>';
+
+function WindVectorLayer({
+  visible,
+  opacity,
+  countryCode,
+  language,
+}: {
+  visible: boolean;
+  opacity: number;
+  countryCode: CountryCode;
+  language: AppLanguage;
+}) {
+  const map = useMap();
+  const [points, setPoints] = useState<WindPoint[]>([]);
+  const lastKey = useRef("");
+
+  const loadWind = useCallback(async () => {
+    if (!visible) return;
+    const bounds = map.getBounds();
+    const bbox = [
+      bounds.getWest(),
+      bounds.getSouth(),
+      bounds.getEast(),
+      bounds.getNorth(),
+    ];
+    const key = [countryCode, ...bbox.map((value) => value.toFixed(2))].join(":");
+    if (key === lastKey.current) return;
+    lastKey.current = key;
+
+    try {
+      const params = new URLSearchParams({
+        country: countryCode,
+        bbox: bbox.join(","),
+        t: String(Date.now()),
+      });
+      const response = await fetch(`/api/wind?${params}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`Wind API ${response.status}`);
+      const payload = (await response.json()) as WindPayload;
+      if (payload.state !== "ready") throw new Error(payload.detail);
+      setPoints(payload.points);
+    } catch {
+      lastKey.current = "";
+      setPoints([]);
+    }
+  }, [countryCode, map, visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      lastKey.current = "";
+      return;
+    }
+    map.attributionControl.addAttribution(WIND_ATTRIBUTION);
+    const timer = window.setTimeout(() => void loadWind(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      map.attributionControl.removeAttribution(WIND_ATTRIBUTION);
+    };
+  }, [loadWind, map, visible]);
+
+  useMapEvents({
+    moveend: () => void loadWind(),
+    zoomend: () => void loadWind(),
+  });
+
+  if (!visible) return null;
+  return (
+    <>
+      {points.map((point) => (
+        <Marker
+          key={`${point.id}-${point.latitude}-${point.longitude}`}
+          position={[point.latitude, point.longitude]}
+          icon={buildWindIcon(point, opacity)}
+          zIndexOffset={200}
+          title={`${translate(language, "windAt10m")} · ${Math.round(point.speedKmh)} km/h`}
+        >
+          <Tooltip direction="top" offset={[0, -8]}>
+            <strong>{translate(language, "windAt10m")}</strong>
+            <br />
+            {translate(language, "windSpeed")} · {Math.round(point.speedKmh)} km/h
+            {point.gustKmh !== null
+              ? ` · ${translate(language, "windGusts")} ${Math.round(point.gustKmh)} km/h`
+              : ""}
+            <br />
+            {translate(language, "windDirection")} · {Math.round(point.directionDegrees)}°
+          </Tooltip>
+        </Marker>
+      ))}
+    </>
+  );
+}
+
 function CameraController({
   selectedAlert,
   selectedAircraft,
@@ -451,6 +562,10 @@ export function FireMap({
     [data.layers, hideViirsRaster, selectedTime, visibleLayers],
   );
   const zoneOpacity = opacities["effis-burned-history"] ?? 0.66;
+  const visibleAircraft = useMemo(
+    () => aircraft.filter((item) => aircraftIsVisible(item, visibleLayers)),
+    [aircraft, visibleLayers],
+  );
 
   return (
     <MapContainer
@@ -502,6 +617,12 @@ export function FireMap({
           />
         )
       ))}
+      <WindVectorLayer
+        visible={visibleLayers.has("wind-10m")}
+        opacity={opacities["wind-10m"] ?? 0.78}
+        countryCode={data.region.code}
+        language={language}
+      />
       <EffisBurnedAreaLayer
         visible={visibleLayers.has("effis-burned-history")}
         opacity={zoneOpacity}
@@ -577,26 +698,38 @@ export function FireMap({
           </Tooltip>
         </Marker>
       ) : null}
-      {aircraft
-        .filter((item) => aircraftIsVisible(item, visibleLayers))
+      {visibleAircraft
+        .filter((item) => item.track.length > 1)
+        .map((item) => (
+          <Polyline
+            key={`track-${item.id}`}
+            positions={item.track.map((point) => [
+              point.latitude,
+              point.longitude,
+            ])}
+            pathOptions={{
+              color: aircraftColor(item),
+              weight: item.isFirefighting ? 2.8 : item.isHelicopter ? 2.2 : 1.35,
+              opacity: item.isFirefighting ? 0.92 : 0.64,
+              lineCap: "round",
+              lineJoin: "round",
+            }}
+            className="aircraft-track-line"
+          />
+        ))}
+      {visibleAircraft
         .filter((item) => item.id !== selectedAircraft?.id)
         .map((item) => {
-          const color = aircraftColor(item);
           return (
-            <CircleMarker
+            <Marker
               key={item.id}
-              center={[item.latitude, item.longitude]}
-              radius={item.isFirefighting ? 6.5 : item.isHelicopter ? 4.5 : 2.5}
-              pathOptions={{
-                color: item.isFirefighting ? "#ffe1d4" : color,
-                weight: item.isFirefighting ? 1.8 : 1,
-                opacity: 0.98,
-                fillColor: color,
-                fillOpacity: item.isFirefighting ? 0.95 : 0.78,
-              }}
+              position={[item.latitude, item.longitude]}
+              icon={buildAircraftIcon(item)}
+              zIndexOffset={item.isFirefighting ? 1000 : 800}
+              title={item.callsign ?? item.registration ?? item.hex}
               eventHandlers={{ click: () => onAircraftSelect(item) }}
             >
-              <Tooltip direction="top" offset={[0, -7]}>
+              <Tooltip direction="top" offset={[0, -14]}>
                 <strong>
                   {item.callsign ?? item.registration ?? item.hex}
                 </strong>
@@ -613,15 +746,20 @@ export function FireMap({
                   ? ` · ${Math.round(item.speedKnots)} kt`
                   : ""}
               </Tooltip>
-            </CircleMarker>
+            </Marker>
           );
         })}
       {selectedAircraft &&
       aircraftIsVisible(selectedAircraft, visibleLayers) ? (
         <Marker
           position={[selectedAircraft.latitude, selectedAircraft.longitude]}
-          icon={buildAircraftIcon(selectedAircraft)}
+          icon={buildAircraftIcon(selectedAircraft, true)}
           zIndexOffset={1200}
+          title={
+            selectedAircraft.callsign ??
+            selectedAircraft.registration ??
+            selectedAircraft.hex
+          }
           eventHandlers={{ click: () => onAircraftSelect(selectedAircraft) }}
         >
           <Tooltip direction="top" offset={[0, -18]}>

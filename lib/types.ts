@@ -32,10 +32,17 @@ export type LayerKind =
   | "aircraft-firefighting"
   | "aircraft-helicopter"
   | "aircraft-civil"
+  | "wind"
   | "cnes-model"
   | "camera";
 
 export type AircraftCategory = "firefighting" | "helicopter" | "civil";
+
+export interface AircraftTrackPoint {
+  latitude: number;
+  longitude: number;
+  observedAt: string;
+}
 
 export interface LiveAircraft {
   id: string;
@@ -58,6 +65,7 @@ export interface LiveAircraft {
   isMilitary: boolean;
   seenSeconds: number;
   updatedAt: string;
+  track: AircraftTrackPoint[];
   source: "adsb.lol";
 }
 
@@ -72,6 +80,33 @@ export interface AircraftPayload {
     id: "adsb-aircraft";
     label: "Trafic ADS-B";
     provider: "adsb.lol";
+    state: SourceState;
+    detail: string;
+    lastAcquisition: string | null;
+    url: string;
+  };
+}
+
+export interface WindPoint {
+  id: string;
+  latitude: number;
+  longitude: number;
+  speedKmh: number;
+  gustKmh: number | null;
+  directionDegrees: number;
+  observedAt: string;
+}
+
+export interface WindPayload {
+  generatedAt: string;
+  countryCode: CountryCode;
+  state: "ready" | "error";
+  detail: string;
+  points: WindPoint[];
+  source: {
+    id: "open-meteo-wind";
+    label: "Vent à 10 m";
+    provider: "Open-Meteo";
     state: SourceState;
     detail: string;
     lastAcquisition: string | null;

@@ -1,6 +1,7 @@
 import "server-only";
 import type { MonitoredCountry } from "@/lib/countries";
 import type {
+  AircraftTrackPoint,
   AircraftPayload,
   LiveAircraft,
 } from "@/lib/types";
@@ -36,6 +37,11 @@ interface AdsbResponse {
 interface CacheEntry {
   expiresAt: number;
   payload: AircraftPayload;
+}
+
+interface TrackHistory {
+  lastSeenAt: number;
+  points: AircraftTrackPoint[];
 }
 
 const SOURCE_URL = "https://api.adsb.lol/";
@@ -88,6 +94,10 @@ const SECURITY_REGISTRATION = /^F-ZB/i;
 
 const cache = new Map<string, CacheEntry>();
 const pending = new Map<string, Promise<AircraftPayload>>();
+const trackHistories = new Map<string, TrackHistory>();
+const TRACK_RETENTION_MS = 90 * 60 * 1_000;
+const TRACK_RESET_GAP_MS = 10 * 60 * 1_000;
+const MAX_TRACK_POINTS = 180;
 
 function stringValue(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -106,10 +116,10 @@ function responseTimestamp(value: unknown): number {
 }
 
 function cacheDurationMs(): number {
-  const requested = Number(process.env.AIRCRAFT_CACHE_SECONDS ?? 30);
+  const requested = Number(process.env.AIRCRAFT_CACHE_SECONDS ?? 15);
   const seconds = Number.isFinite(requested)
     ? Math.min(300, Math.max(15, requested))
-    : 30;
+    : 15;
   return seconds * 1_000;
 }
 
@@ -212,8 +222,56 @@ function normalizeAircraft(
     ...classification,
     seenSeconds,
     updatedAt: new Date(generatedAt - seenSeconds * 1_000).toISOString(),
+    track: [],
     source: "adsb.lol",
   };
+}
+
+function attachObservedTrack(aircraft: LiveAircraft): LiveAircraft {
+  const observedAt = new Date(aircraft.updatedAt).getTime();
+  const existing = trackHistories.get(aircraft.hex);
+  const lastPoint = existing?.points.at(-1);
+  const shouldReset =
+    !existing ||
+    !lastPoint ||
+    observedAt - new Date(lastPoint.observedAt).getTime() > TRACK_RESET_GAP_MS;
+  const points = shouldReset ? [] : [...existing.points];
+  const previousPoint = shouldReset ? undefined : lastPoint;
+  const positionChanged =
+    !previousPoint ||
+    previousPoint.latitude !== aircraft.latitude ||
+    previousPoint.longitude !== aircraft.longitude;
+  const timestampAdvanced =
+    !previousPoint || observedAt > new Date(previousPoint.observedAt).getTime();
+
+  if (positionChanged && timestampAdvanced) {
+    points.push({
+      latitude: aircraft.latitude,
+      longitude: aircraft.longitude,
+      observedAt: aircraft.updatedAt,
+    });
+  }
+
+  const recentPoints = points
+    .filter(
+      (point) =>
+        observedAt - new Date(point.observedAt).getTime() <= TRACK_RETENTION_MS,
+    )
+    .slice(-MAX_TRACK_POINTS);
+  trackHistories.set(aircraft.hex, {
+    lastSeenAt: observedAt,
+    points: recentPoints,
+  });
+
+  return { ...aircraft, track: recentPoints };
+}
+
+function pruneObservedTracks(now: number): void {
+  for (const [hex, history] of trackHistories) {
+    if (now - history.lastSeenAt > TRACK_RETENTION_MS) {
+      trackHistories.delete(hex);
+    }
+  }
 }
 
 async function fetchCoveragePoint(
@@ -293,7 +351,10 @@ async function loadFranceAircraft(
     }
   }
 
-  const filtered = await filterToCountry([...byHex.values()], country);
+  const filtered = (await filterToCountry([...byHex.values()], country)).map(
+    attachObservedTrack,
+  );
+  pruneObservedTracks(generatedAt);
   filtered.sort((left, right) => {
     const priority = { firefighting: 0, helicopter: 1, civil: 2 } as const;
     return (

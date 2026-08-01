@@ -135,12 +135,24 @@ export function buildBaseLayers(country: MonitoredCountry): MapLayer[] {
       label: "Aviation civile",
       kind: "aircraft-civil",
       tileUrl: null,
-      defaultVisible: false,
+      defaultVisible: true,
       defaultOpacity: 1,
       disabled: !country.coverage.aircraft,
       detail: country.coverage.aircraft
-        ? "Avions civils ADS-B en vol"
+        ? "Avions civils ADS-B en vol · trajectoires observées"
         : "Suivi aérien configuré pour la France",
+    },
+    {
+      id: "wind-10m",
+      label: "Vent au sol",
+      kind: "wind",
+      tileUrl: null,
+      attribution:
+        'Données météo © <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>',
+      defaultVisible: true,
+      defaultOpacity: 0.78,
+      disabled: false,
+      detail: "Vitesse, rafales et direction du vent à 10 m · Open-Meteo",
     },
     {
       id: "meteosat-frp",

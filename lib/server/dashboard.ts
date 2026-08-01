@@ -33,6 +33,7 @@ export function getConfigurationHealth() {
     pyroSdisPublicDataset: true,
     effisPublicWfs: true,
     adsbLolPublicApi: true,
+    openMeteoPublicApi: true,
     cnesJufeoPublicApi: false,
     prodalisConnected: false,
   };

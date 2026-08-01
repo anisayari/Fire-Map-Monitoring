@@ -639,6 +639,7 @@ input:focus-visible {
 .aircraft-marker-shell {
   border: 0 !important;
   background: transparent !important;
+  transition: transform 1.4s linear;
 }
 
 .aircraft-marker {
@@ -678,6 +679,92 @@ input:focus-visible {
   box-shadow:
     0 0 0 6px rgb(255 90 42 / 20%),
     0 0 24px rgb(255 90 42 / 78%);
+}
+
+.aircraft-marker.is-compact {
+  width: 26px;
+  height: 26px;
+  border-width: 1px;
+  background: rgb(4 17 25 / 86%);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--aircraft-color) 10%, transparent),
+    0 0 12px color-mix(in srgb, var(--aircraft-color) 34%, transparent);
+}
+
+.aircraft-marker.is-compact svg {
+  width: 16px;
+  height: 16px;
+}
+
+.aircraft-track-line {
+  filter: drop-shadow(0 0 3px rgb(220 234 255 / 52%));
+}
+
+.wind-marker-shell {
+  border: 0 !important;
+  background: transparent !important;
+  pointer-events: auto;
+}
+
+.wind-vector {
+  --wind-direction: 0deg;
+  --wind-opacity: 0.78;
+  --wind-length: 24px;
+  --wind-duration: 1.2s;
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 20px;
+  opacity: var(--wind-opacity);
+  transform: rotate(var(--wind-direction));
+  transform-origin: 50% 50%;
+}
+
+.wind-vector i {
+  position: absolute;
+  top: 9px;
+  left: 1px;
+  display: block;
+  width: var(--wind-length);
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #9be9f2 40%, #e9fdff 100%);
+  box-shadow: 0 0 5px rgb(108 226 239 / 68%);
+  animation: wind-streak var(--wind-duration) ease-in-out infinite;
+}
+
+.wind-vector i::after {
+  position: absolute;
+  top: -2px;
+  right: -1px;
+  width: 4px;
+  height: 4px;
+  border-top: 1px solid #e9fdff;
+  border-right: 1px solid #e9fdff;
+  content: "";
+  transform: rotate(45deg);
+}
+
+@keyframes wind-streak {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: translateX(-2px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aircraft-marker-shell {
+    transition: none;
+  }
+
+  .wind-vector i {
+    animation: none;
+  }
 }
 
 .inspection-panel {
