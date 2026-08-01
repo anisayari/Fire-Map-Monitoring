@@ -1,7 +1,7 @@
 import type { CountryCode } from "@/lib/countries";
 
 export type DashboardMode = "live" | "partial" | "offline";
-export type DashboardRange = 1 | 7 | 30;
+export type DashboardRange = 1 | 7 | 14 | 30;
 export type SourceState = "ready" | "missing" | "restricted" | "error";
 export type FirmsSensorId =
   | "VIIRS_NOAA20_NRT"

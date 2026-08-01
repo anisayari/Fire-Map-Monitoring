@@ -23,6 +23,7 @@ import {
   LANGUAGE_LABELS,
   translate,
 } from "@/lib/i18n";
+import type { DashboardRange } from "@/lib/types";
 
 export type RefreshSourceId =
   | "nasa-viirs"
@@ -50,6 +51,17 @@ const refreshSources = [
 ] as const;
 
 const refreshOptions = [0, 1, 5, 10, 15, 30, 60, 360, 720, 1_440];
+const observationRanges: DashboardRange[] = [1, 7, 14, 30];
+
+function observationRangeLabel(
+  language: AppLanguage,
+  days: DashboardRange,
+): string {
+  if (days === 1) return "24 h";
+  if (days === 7) return translate(language, "sevenDays");
+  if (days === 14) return translate(language, "fourteenDays");
+  return translate(language, "thirtyDays");
+}
 
 function refreshLabel(language: AppLanguage, minutes: number): string {
   if (minutes === 0) return translate(language, "never");
@@ -63,17 +75,21 @@ function refreshLabel(language: AppLanguage, minutes: number): string {
 export function SettingsPanel({
   language,
   countryCode,
+  observationDays,
   refreshPreferences,
   onLanguageChange,
   onCountryChange,
+  onObservationDaysChange,
   onRefreshChange,
   onClose,
 }: {
   language: AppLanguage;
   countryCode: CountryCode;
+  observationDays: DashboardRange;
   refreshPreferences: RefreshPreferences;
   onLanguageChange: (language: AppLanguage) => void;
   onCountryChange: (country: CountryCode) => void;
+  onObservationDaysChange: (days: DashboardRange) => void;
   onRefreshChange: (source: RefreshSourceId, minutes: number) => void;
   onClose: () => void;
 }) {
@@ -117,6 +133,25 @@ export function SettingsPanel({
             ))}
           </select>
           <small>{translate(language, "countryHint")}</small>
+        </label>
+
+        <label className="config-field">
+          <span>{translate(language, "observationWindow")}</span>
+          <select
+            value={observationDays}
+            onChange={(event) =>
+              onObservationDaysChange(
+                Number(event.target.value) as DashboardRange,
+              )
+            }
+          >
+            {observationRanges.map((range) => (
+              <option value={range} key={range}>
+                {observationRangeLabel(language, range)}
+              </option>
+            ))}
+          </select>
+          <small>{translate(language, "observationWindowHint")}</small>
         </label>
 
         <label className="config-field">

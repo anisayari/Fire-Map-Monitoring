@@ -256,7 +256,7 @@ async function buildEarthEngineLayers(
     if (sentinelCount > 0) {
       const dailyAcquisitions = sampleDailyAcquisitions(
         sentinelHistoryTimestamps,
-        range === 30 ? 31 : range === 7 ? 8 : 2,
+        Math.min(31, range + 1),
       );
       if (dailyAcquisitions.length === 0 && latestSentinelAcquisition) {
         dailyAcquisitions.push({

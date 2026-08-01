@@ -745,7 +745,8 @@ function FloatingTimeline({
           >
             <option value={1}>24 h</option>
             <option value={7}>{translate(language, "sevenDays")}</option>
-            <option value={30}>{translate(language, "july")}</option>
+            <option value={14}>{translate(language, "fourteenDays")}</option>
+            <option value={30}>{translate(language, "thirtyDays")}</option>
           </select>
           <button
             className={mode === "sentinel" ? "is-active" : ""}
@@ -871,6 +872,7 @@ export function FireDashboard({
       const parsed = JSON.parse(stored) as {
         country?: CountryCode;
         language?: AppLanguage;
+        observationDays?: DashboardRange;
         refresh?: Partial<RefreshPreferences>;
       };
       const timer = window.setTimeout(() => {
@@ -887,6 +889,13 @@ export function FireDashboard({
           ["fr", "en", "es", "it"].includes(parsed.language)
         ) {
           setLanguage(parsed.language);
+        }
+        if (
+          parsed.observationDays &&
+          [1, 7, 14, 30].includes(parsed.observationDays)
+        ) {
+          setLoading(true);
+          setDays(parsed.observationDays);
         }
         if (parsed.refresh) {
           setRefreshPreferences((current) => ({
@@ -908,10 +917,11 @@ export function FireDashboard({
       JSON.stringify({
         country: countryCode,
         language,
+        observationDays: days,
         refresh: refreshPreferences,
       }),
     );
-  }, [countryCode, language, refreshPreferences]);
+  }, [countryCode, days, language, refreshPreferences]);
 
   const recordIncomingAlerts = useCallback((payload: DashboardPayload) => {
     const nextKnownIds = new Set(payload.alerts.map((alert) => alert.id));
@@ -1185,6 +1195,19 @@ export function FireDashboard({
     setNotificationsOpen(false);
   };
 
+  const changeObservationDays = (nextDays: DashboardRange) => {
+    if (nextDays === days) return;
+    knownAlertIdsRef.current = null;
+    setUnreadAlertIds(new Set());
+    setSelectedId(null);
+    setAlertCardOpen(false);
+    setNotificationsOpen(false);
+    setError(null);
+    setIsPlaying(false);
+    setLoading(true);
+    setDays(nextDays);
+  };
+
   const changeTimelineMode = (mode: TimelineMode) => {
     setIsPlaying(false);
     timelineModeRef.current = mode;
@@ -1397,13 +1420,7 @@ export function FireDashboard({
 
         <FloatingTimeline
           days={days}
-          onDaysChange={(nextDays) => {
-            knownAlertIdsRef.current = null;
-            setUnreadAlertIds(new Set());
-            setError(null);
-            setLoading(true);
-            setDays(nextDays);
-          }}
+          onDaysChange={changeObservationDays}
           moments={imageryMoments}
           selectedTime={effectiveSelectedTime}
           onTimeChange={setSelectedTime}
@@ -1423,6 +1440,7 @@ export function FireDashboard({
           <SettingsPanel
             language={language}
             countryCode={countryCode}
+            observationDays={days}
             refreshPreferences={refreshPreferences}
             onLanguageChange={setLanguage}
             onCountryChange={(nextCountry) => {
@@ -1461,6 +1479,7 @@ export function FireDashboard({
               setAircraftLoading(true);
               setCountryCode(nextCountry);
             }}
+            onObservationDaysChange={changeObservationDays}
             onRefreshChange={(source, minutes) =>
               setRefreshPreferences((current) => ({
                 ...current,

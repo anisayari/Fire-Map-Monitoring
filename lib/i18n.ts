@@ -51,6 +51,8 @@ const fr = {
   noAcquisition: "Aucune acquisition",
   period: "Période",
   sevenDays: "7 jours",
+  fourteenDays: "14 jours",
+  thirtyDays: "30 jours",
   july: "Juillet",
   previousAcquisition: "Acquisition précédente",
   pause: "Mettre en pause",
@@ -74,6 +76,9 @@ const fr = {
   closeSettings: "Fermer les réglages",
   monitoredCountry: "Pays surveillé",
   countryHint: "La carte et les requêtes sont limitées à cette emprise.",
+  observationWindow: "Fenêtre d’observation",
+  observationWindowHint:
+    "Historique chargé pour FIRMS, Sentinel-2, Meteosat et EFFIS · 30 jours maximum.",
   language: "Langue",
   refreshRates: "Actualisation par source",
   refreshExplanation:
@@ -189,6 +194,8 @@ const en: Dictionary = {
   noAcquisition: "No acquisition",
   period: "Period",
   sevenDays: "7 days",
+  fourteenDays: "14 days",
+  thirtyDays: "30 days",
   july: "July",
   previousAcquisition: "Previous acquisition",
   pause: "Pause",
@@ -212,6 +219,9 @@ const en: Dictionary = {
   closeSettings: "Close settings",
   monitoredCountry: "Monitored country",
   countryHint: "The map and provider queries are restricted to this extent.",
+  observationWindow: "Observation window",
+  observationWindowHint:
+    "History loaded for FIRMS, Sentinel-2, Meteosat and EFFIS · 30 days maximum.",
   language: "Language",
   refreshRates: "Refresh by source",
   refreshExplanation:
@@ -324,6 +334,8 @@ const es: Dictionary = {
   noAcquisition: "Sin adquisiciones",
   period: "Periodo",
   sevenDays: "7 días",
+  fourteenDays: "14 días",
+  thirtyDays: "30 días",
   july: "Julio",
   previousAcquisition: "Adquisición anterior",
   pause: "Pausar",
@@ -347,6 +359,9 @@ const es: Dictionary = {
   closeSettings: "Cerrar ajustes",
   monitoredCountry: "País vigilado",
   countryHint: "El mapa y las consultas se limitan a esta extensión.",
+  observationWindow: "Ventana de observación",
+  observationWindowHint:
+    "Histórico cargado para FIRMS, Sentinel-2, Meteosat y EFFIS · máximo 30 días.",
   language: "Idioma",
   refreshRates: "Actualización por fuente",
   refreshExplanation:
@@ -459,6 +474,8 @@ const it: Dictionary = {
   noAcquisition: "Nessuna acquisizione",
   period: "Periodo",
   sevenDays: "7 giorni",
+  fourteenDays: "14 giorni",
+  thirtyDays: "30 giorni",
   july: "Luglio",
   previousAcquisition: "Acquisizione precedente",
   pause: "Pausa",
@@ -482,6 +499,9 @@ const it: Dictionary = {
   closeSettings: "Chiudi le impostazioni",
   monitoredCountry: "Paese monitorato",
   countryHint: "La mappa e le richieste sono limitate a questa estensione.",
+  observationWindow: "Finestra di osservazione",
+  observationWindowHint:
+    "Storico caricato per FIRMS, Sentinel-2, Meteosat ed EFFIS · massimo 30 giorni.",
   language: "Lingua",
   refreshRates: "Aggiornamento per fonte",
   refreshExplanation:

@@ -175,6 +175,7 @@ function EffisBurnedAreaLayer({
   visible,
   opacity,
   selectedTime,
+  periodStart,
   alerts,
   countryCode,
   countryBbox,
@@ -183,6 +184,7 @@ function EffisBurnedAreaLayer({
   visible: boolean;
   opacity: number;
   selectedTime: string | null;
+  periodStart: string;
   alerts: FireAlert[];
   countryCode: CountryCode;
   countryBbox: [number, number, number, number];
@@ -218,10 +220,11 @@ function EffisBurnedAreaLayer({
     }
 
     const selectedDay = (selectedTime ?? new Date().toISOString()).slice(0, 10);
+    const observationStart = periodStart.slice(0, 10);
     const until = `${selectedDay}T23:59:59.999Z`;
     const key = [west, south, east, north]
       .map((coordinate) => coordinate.toFixed(3))
-      .concat(selectedDay)
+      .concat(observationStart, selectedDay)
       .join(":");
     if (key === lastKey.current) return;
     lastKey.current = key;
@@ -230,6 +233,7 @@ function EffisBurnedAreaLayer({
     try {
       const params = new URLSearchParams({
         bbox: [west, south, east, north].join(","),
+        since: periodStart,
         until,
         country: countryCode,
       });
@@ -246,7 +250,7 @@ function EffisBurnedAreaLayer({
         lastKey.current = "";
       }
     }
-  }, [countryBbox, countryCode, map, selectedTime, visible]);
+  }, [countryBbox, countryCode, map, periodStart, selectedTime, visible]);
 
   useMapEvents({
     moveend: () => void loadAreas(),
@@ -502,6 +506,7 @@ export function FireMap({
         visible={visibleLayers.has("effis-burned-history")}
         opacity={zoneOpacity}
         selectedTime={selectedTime}
+        periodStart={data.period.start}
         alerts={data.alerts}
         countryCode={data.region.code}
         countryBbox={data.region.bbox}

@@ -151,14 +151,17 @@ timestamps; it does not synthesize intermediate frames.
 Open **Paramètres / Settings** in the header:
 
 1. choose the monitored country;
-2. choose Français, English, Español or Italiano;
-3. close the panel—the map and requests immediately use the new country.
+2. choose the observation window: 24 hours, 7, 14 or 30 days maximum;
+3. choose Français, English, Español or Italiano;
+4. close the panel—the map and requests immediately use the new settings.
 
 French is the first-run default. Settings persist in `localStorage` for that
-browser. Country definitions, localized names, map bounds and provider
-availability are declared in [`lib/countries.ts`](lib/countries.ts). To add a
-country, add one validated catalog entry with its ISO alpha-2/alpha-3 codes,
-bounds, centre and provider coverage flags.
+browser. The observation window limits FIRMS alerts, Sentinel-2 and Meteosat
+frames, notifications, and EFFIS burned-area history. Country definitions,
+localized names, map bounds and provider availability are declared in
+[`lib/countries.ts`](lib/countries.ts). To add a country, add one validated
+catalog entry with its ISO alpha-2/alpha-3 codes, bounds, centre and provider
+coverage flags.
 
 The current curated catalog includes France, Spain, Portugal, Italy, Greece,
 Germany, Croatia, Slovenia, Bosnia and Herzegovina, Montenegro, Albania,
@@ -230,7 +233,7 @@ feed.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/dashboard?days=30&country=FR` | Aggregated source status, alerts, imagery frames, layers and timeline data |
-| `GET /api/effis?country=FR&start=...&end=...` | Country-filtered EFFIS burned-area GeoJSON |
+| `GET /api/effis?country=FR&since=...&until=...` | Country- and observation-window-filtered EFFIS burned-area geometry |
 | `GET /api/aircraft?country=FR` | Live, deduplicated and country-filtered ADS-B aircraft positions |
 | `GET /api/health` | Service readiness without returning credentials |
 

@@ -138,11 +138,13 @@ function parseBurnedAreas(
 
 function buildEffisFilter(
   bbox: Bbox,
+  since: Date,
   until: Date,
   countryCode: string,
 ): string {
   const [west, south, east, north] = bbox;
-  const timestamp = until.toISOString().slice(0, 19).replace("T", " ");
+  const sinceTimestamp = since.toISOString().slice(0, 19).replace("T", " ");
+  const untilTimestamp = until.toISOString().slice(0, 19).replace("T", " ");
   return [
     '<Filter xmlns="http://www.opengis.net/ogc">',
     "<And>",
@@ -152,9 +154,13 @@ function buildEffisFilter(
     `<gml:coordinates>${west},${south} ${east},${north}</gml:coordinates>`,
     "</gml:Box>",
     "</BBOX>",
+    "<PropertyIsGreaterThanOrEqualTo>",
+    "<PropertyName>FIREDATE</PropertyName>",
+    `<Literal>${sinceTimestamp}</Literal>`,
+    "</PropertyIsGreaterThanOrEqualTo>",
     "<PropertyIsLessThanOrEqualTo>",
     "<PropertyName>FIREDATE</PropertyName>",
-    `<Literal>${timestamp}</Literal>`,
+    `<Literal>${untilTimestamp}</Literal>`,
     "</PropertyIsLessThanOrEqualTo>",
     "<PropertyIsEqualTo>",
     "<PropertyName>COUNTRY</PropertyName>",
@@ -183,8 +189,18 @@ export async function GET(request: NextRequest) {
   const bbox = parseBbox(request.nextUrl.searchParams.get("bbox"), country);
   const untilValue = request.nextUrl.searchParams.get("until");
   const until = untilValue ? new Date(untilValue) : new Date();
+  const sinceValue = request.nextUrl.searchParams.get("since");
+  const since = sinceValue
+    ? new Date(sinceValue)
+    : new Date(until.getTime() - 30 * 24 * 60 * 60 * 1_000);
 
-  if (!bbox || Number.isNaN(until.getTime())) {
+  if (
+    !bbox ||
+    Number.isNaN(since.getTime()) ||
+    Number.isNaN(until.getTime()) ||
+    since > until ||
+    until.getTime() - since.getTime() > 31 * 24 * 60 * 60 * 1_000
+  ) {
     return NextResponse.json(
       { error: "Emprise ou date invalide." },
       { status: 400 },
@@ -199,7 +215,7 @@ export async function GET(request: NextRequest) {
     SRSNAME: "EPSG:4326",
     MAXFEATURES: String(MAX_FEATURES),
     SORTBY: "FIREDATE D",
-    FILTER: buildEffisFilter(bbox, until, country.code),
+    FILTER: buildEffisFilter(bbox, since, until, country.code),
   });
 
   try {
