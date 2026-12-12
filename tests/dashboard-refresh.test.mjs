@@ -5,6 +5,7 @@ import {
   DEFAULT_REFRESH_PREFERENCES,
   readRefreshPreferences,
   RefreshRequest,
+  nextDetectionHistory,
   checkDashboard,
   checkAircraft,
 } from "../lib/dashboard-refresh.ts";
@@ -72,7 +73,7 @@ test("cancelled errors are silent and a failed refresh can be retried", async ()
 });
 
 const generatedAt = "2026-03-01T10:00:00Z";
-const alert = { id: "a", countryCode: "FR", latitude: 46, longitude: 2, acquiredAt: generatedAt };
+const alert = { id: "a", fireRadiativePower: null, countryCode: "FR", latitude: 46, longitude: 2, acquiredAt: generatedAt };
 const payload = {
   region: { code: "FR", center: [46, 2], zoom: 6, bbox: [-5, 41, 9, 51] },
   generatedAt,
@@ -107,5 +108,81 @@ test("aircraft and trail points must have usable positions", () => {
   assert.throws(() => checkAircraft(flight, "ES"));
   for (const bad of [{ longitude: 195 }, { updatedAt: "?" }, { track: [null] }]) {
     assert.throws(() => checkAircraft({ ...flight, aircraft: [{ ...plane, ...bad }] }, "FR"));
+  }
+});
+
+test("a hung refresh releases the scheduler even if the request ignores abort", async (t) => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const request = new RefreshRequest(3000);
+  const old = Promise.withResolvers();
+  let signal;
+  const events = [];
+  const pending = request.run((current) => {
+    signal = current;
+    return old.promise;
+  }, capture(events));
+
+  t.mock.timers.tick(2999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(events, ["failed", "settled"]);
+  await pending;
+  await request.run(async () => "fresh", capture(events));
+  old.resolve("stale");
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(3000);
+  assert.deepEqual(events, ["failed", "settled", "fresh", "settled"]);
+});
+
+test("inconsistent catalogue coverage and impossible dates cannot be displayed", () => {
+  for (const coverage of [{available: 0, total: 4}, {available: 5, total: 4}, {available: 2.5, total: 4}]) {
+    assert.throws(() => checkDashboard({
+      ...payload, alertFeed: {state: "ready", coverage},
+    }, "FR", 1), /Invalid dashboard/);
+  }
+  assert.throws(() => checkDashboard({
+    ...payload, generatedAt: "2026-02-29T10:00:00Z",
+  }, "FR", 1), /Invalid dashboard/);
+});
+
+test("partial and failed catalogues preserve unread state without repeating read alerts", () => {
+  const read = { ...alert, id: "read" };
+  const first = nextDetectionHistory(null, { ...payload, alerts: [alert, alert, read] });
+  assert.deepEqual([...first.unread], ["a", "read"]);
+  first.unread.delete("read");
+  const outage = nextDetectionHistory(first, {
+    ...payload, alertFeed: {state: "error"}, alerts: [],
+  });
+  assert.equal(outage.unread.size, 0);
+  assert.deepEqual([...outage.hidden], ["a"]);
+  const partial = nextDetectionHistory(outage, {
+    ...payload, alertFeed: {state: "ready", coverage: {available: 2, total: 4}},
+    alerts: [{ ...alert, id: "b" }],
+  });
+  assert.deepEqual([...partial.unread], ["b"]);
+  assert.deepEqual([...partial.hidden], ["a"]);
+  const restored = nextDetectionHistory(partial, {
+    ...payload, alerts: [alert, read, { ...alert, id: "b" }, { ...alert, id: "c" }],
+  });
+  assert.deepEqual([...restored.unread], ["a", "b", "c"]);
+  assert.equal(restored.hidden.size, 0);
+  const later = nextDetectionHistory(restored, {
+    ...payload, alertFeed: {state: "ready", coverage: {available: 1, total: 4}},
+    alerts: [], period: {...payload.period, start: "2026-03-02T10:00:00Z", end: "2026-03-03T10:00:00Z"},
+  });
+  assert.equal(later.seen.size, 0);
+  assert.equal(later.hidden.size, 0);
+});
+
+test("unusable thermal measurements remain unknown without hiding other detections", () => {
+  for (const power of [undefined, "unknown", -1, NaN, Infinity, {}, null, 0, 4.25]) {
+    const first = Object.freeze({ ...alert, fireRadiativePower: power });
+    const good = { ...alert, id: "good", fireRadiativePower: 5 };
+    const data = checkDashboard({ ...payload, alerts: [first, good] }, "FR", 1);
+    assert.equal(data.alerts[0].fireRadiativePower, Number.isFinite(power) && power >= 0 ? power : null);
+    assert.equal(data.alerts[1], good);
+    assert.equal(first.fireRadiativePower, power);
   }
 });

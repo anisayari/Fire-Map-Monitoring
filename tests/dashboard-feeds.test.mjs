@@ -76,6 +76,7 @@ test("valid empty catalogues remain available without imagery", async (t) => {
   mockFeeds(t, () => header);
   const payload = await buildDashboardPayload(1, getCountry("ES"));
   assertFeed(payload, "ready");
+  assert.deepEqual(payload.alertFeed.coverage, { available: 4, total: 4 });
   assert.equal(payload.alerts.length, 0);
   assert.match(payload.alertFeed.detail, /4\/4/);
 });
@@ -101,9 +102,30 @@ test("one bad catalogue preserves other sensors, country filtering and deduplica
   ]);
   assert.equal(fetch.mock.callCount(), 6); // four sensors and two geometry requests
   assertFeed(first, "ready");
+  assert.deepEqual(first.alertFeed.coverage, { available: 3, total: 4 });
   assert.match(first.alertFeed.detail, /3\/4.*MODIS/);
   assert.deepEqual(first.alerts, second.alerts);
   assert.equal(first.alerts.length, 3);
   assert.equal(first.alertFeed.sensorCounts.MODIS_NRT, 0);
   assert.ok(first.alerts.every((alert) => alert.longitude === 1));
+});
+
+test("partial coverage is labelled and can recover before the full cache expires", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  let interrupted = true;
+  const fetch = mockFeeds(t, (url) => interrupted && url.includes("/MODIS_NRT/") ? "invalid" : header);
+  const load = () => buildDashboardPayload(1, getCountry("IT"));
+  const initial = await load();
+  assertFeed(initial, "ready");
+  assert.match(initial.modeLabel, /3\/4/);
+  assert.match(initial.notice, /partielle/);
+  interrupted = false;
+  const calls = fetch.mock.callCount();
+  now += 59_000;
+  assert.equal((await load()).alertFeed.coverage.available, 3);
+  assert.equal(fetch.mock.callCount(), calls);
+  now += 2_000;
+  assert.equal((await load()).alertFeed.coverage.available, 4);
+  assert.ok(fetch.mock.callCount() > calls);
 });

@@ -99,7 +99,11 @@ export async function buildDashboardPayload(
     nasaGibs.ready ||
     meteosat.ready ||
     fireRisk.ready;
-  const catalogueCount = `${firms.availableSensorIds.length}/4 catalogues FIRMS`;
+  const coverage = {
+    available: firms.availableSensorIds.length,
+    total: Object.keys(firms.sensorCounts).length,
+  };
+  const catalogueCount = `${coverage.available}/${coverage.total} catalogues FIRMS`;
   const detections = `${alerts.length.toLocaleString("fr-FR")} détection${alerts.length > 1 ? "s" : ""}`;
   const alertFeed: DashboardPayload["alertFeed"] = {
     provider: "NASA FIRMS",
@@ -108,10 +112,11 @@ export async function buildDashboardPayload(
       ? [detections, catalogueCount, firms.warning].filter(Boolean).join(" · ")
       : "Clé FIRMS requise pour les détections ponctuelles"),
     sensorCounts: firms.sensorCounts,
+    coverage,
   };
   const firmsReady = alertFeed.state === "ready";
   const mode: DashboardMode =
-    hasLiveAlerts && hasLiveLayers ? "live" : "partial";
+    hasLiveAlerts && hasLiveLayers && !firms.warning ? "live" : "partial";
   const sentinelReady = earthEngine.layers.some(
     (layer) =>
       layer.id === "sentinel-2-natural" || layer.id === "sentinel-2-swir",
@@ -234,8 +239,9 @@ export async function buildDashboardPayload(
     ...fallback,
     generatedAt: new Date().toISOString(),
     mode,
-    modeLabel:
-      mode === "live"
+    modeLabel: firms.warning
+      ? `Couverture partielle · ${catalogueCount} · ${detections}`
+      : mode === "live"
         ? "Surveillance active"
         : hasLiveAlerts
           ? "Alertes FIRMS · imagerie indisponible"
@@ -259,8 +265,9 @@ export async function buildDashboardPayload(
     sources,
     timeline: buildTimeline(alerts, liveTimeline),
     referenceDatasets: pyroSdis.datasets,
-    notice:
-      mode === "live"
+    notice: firms.warning
+      ? `Couverture FIRMS partielle (${catalogueCount}). Les détections disponibles nécessitent une confirmation humaine.`
+      : mode === "live"
         ? "Données satellitaires actives — confirmation humaine obligatoire."
         : hasLiveAlerts
           ? "Alertes FIRMS réelles et sources publiques actives — confirmation humaine obligatoire."

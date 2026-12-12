@@ -193,7 +193,7 @@ export async function fetchFirmsAlerts(
       firmsCache.set(cacheKey, {
         expiresAt:
           Date.now() +
-          (result.error ? FIRMS_ERROR_CACHE_TTL_MS : FIRMS_CACHE_TTL_MS),
+          (result.error || result.warning ? FIRMS_ERROR_CACHE_TTL_MS : FIRMS_CACHE_TTL_MS),
         result,
       });
       return result;

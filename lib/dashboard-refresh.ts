@@ -37,6 +37,11 @@ export function readRefreshPreferences(value: unknown): RefreshPreferences {
 // prevent updates when a response was already being decoded or ignored abort.
 export class RefreshRequest {
   private active?: AbortController;
+  private readonly timeoutMs: number;
+
+  constructor(timeoutMs = 30_000) {
+    this.timeoutMs = timeoutMs;
+  }
 
   cancel() {
     this.active?.abort();
@@ -56,12 +61,23 @@ export class RefreshRequest {
     this.cancel();
     const current = new AbortController();
     this.active = current;
+    // Fetch normally aborts, but body decoders and custom sources may ignore
+    // the signal. Release the scheduler even if the original promise stays pending.
+    let timedOut = false;
+    const cancelled = new Promise<never>((_, reject) => {
+      current.signal.addEventListener("abort", () => reject(current.signal.reason), { once: true });
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      current.abort();
+    }, this.timeoutMs);
     try {
-      const result = await load(current.signal);
+      const result = await Promise.race([load(current.signal), cancelled]);
       if (!current.signal.aborted) callbacks.apply(result);
     } catch {
-      if (!current.signal.aborted) callbacks.failed();
+      if (this.active === current && (timedOut || !current.signal.aborted)) callbacks.failed();
     } finally {
+      clearTimeout(timer);
       if (this.active === current) {
         this.active = undefined;
         callbacks.settled();
@@ -71,8 +87,10 @@ export class RefreshRequest {
 }
 
 function validTime(value: unknown) {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) &&
-    Number.isFinite(Date.parse(value));
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value) ||
+      !Number.isFinite(Date.parse(value))) return false;
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().slice(0, 10) === day;
 }
 
 function validPosition(latitude: number, longitude: number) {
@@ -85,7 +103,13 @@ export function checkDashboard(
   country: CountryCode,
   days: DashboardRange,
 ) {
+  const coverage = data?.alertFeed?.coverage;
   if (
+    (coverage !== undefined && (
+      !coverage || !Number.isSafeInteger(coverage.available) || !Number.isSafeInteger(coverage.total) ||
+      coverage.total < 1 || coverage.available < 0 || coverage.available > coverage.total ||
+      (coverage.available > 0) !== (data.alertFeed.state === "ready")
+    )) ||
     data?.region?.code !== country || data.period?.range !== days ||
     !validTime(data.generatedAt) || !validTime(data.period.start) ||
     !validTime(data.period.end) || Date.parse(data.period.start) > Date.parse(data.period.end) ||
@@ -106,7 +130,18 @@ export function checkDashboard(
         (!Array.isArray(layer.frames) || layer.frames.some((frame) => !validTime(frame?.acquiredAt))))
     )
   ) throw new Error("Invalid dashboard response");
-  return data;
+
+  // A missing thermal reading is not a zero or a reason to drop a valid
+  // detection. Map tooltips and detail cards expect a number or null.
+  const validPower = (value: unknown) =>
+    value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+  if (data.alerts.every(alert => validPower(alert.fireRadiativePower))) return data;
+  return {
+    ...data,
+    alerts: data.alerts.map(alert => validPower(alert.fireRadiativePower)
+      ? alert
+      : { ...alert, fireRadiativePower: null }),
+  };
 }
 
 export function checkAircraft(data: AircraftPayload, country: CountryCode) {
@@ -121,4 +156,43 @@ export function checkAircraft(data: AircraftPayload, country: CountryCode) {
     )
   ) throw new Error("Invalid aircraft response");
   return data;
+}
+
+export interface DetectionHistory {
+  seen: ReadonlyMap<string, number> | null;
+  unread: Set<string>;
+  hidden: Set<string>;
+}
+
+// Hide unread detections from missing catalogues without marking them read.
+// Restoring a catalogue must not turn old, read detections into new ones.
+export function nextDetectionHistory(
+  previous: DetectionHistory | null,
+  payload: DashboardPayload,
+): DetectionHistory {
+  const unread = new Set<string>();
+  const hidden = new Set([...(previous?.unread ?? []), ...(previous?.hidden ?? [])]);
+  if (payload.alertFeed.state !== "ready") {
+    return { seen: previous?.seen ?? null, unread, hidden };
+  }
+
+  const seen = new Map<string, number>();
+  for (const alert of payload.alerts) {
+    if (seen.has(alert.id)) continue;
+    seen.set(alert.id, Date.parse(alert.acquiredAt));
+    const isNew = previous?.seen ? !previous.seen.has(alert.id) : unread.size < 3;
+    if (hidden.delete(alert.id) || isNew) unread.add(alert.id);
+  }
+
+  const { coverage } = payload.alertFeed;
+  if (previous?.seen && coverage && coverage.available < coverage.total) {
+    const start = Date.parse(payload.period.start);
+    for (const [id, time] of previous.seen) {
+      if (time >= start && !seen.has(id)) seen.set(id, time);
+    }
+    for (const id of hidden) if (!seen.has(id)) hidden.delete(id);
+  } else {
+    hidden.clear();
+  }
+  return { seen, unread, hidden };
 }

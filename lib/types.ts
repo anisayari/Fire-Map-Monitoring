@@ -248,6 +248,7 @@ export interface DashboardPayload {
     state: "ready" | "missing" | "error";
     detail: string;
     sensorCounts?: Partial<Record<FirmsSensorId, number>>;
+    coverage?: { available: number; total: number };
   };
   layers: MapLayer[];
   sources: SourceStatus[];
