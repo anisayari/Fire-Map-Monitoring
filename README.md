@@ -306,3 +306,7 @@ Next.js route handlers keep credentials server-side. Provider adapters live in
 
 Code is released under the MIT License. Satellite imagery, observations and
 third-party datasets retain their respective providers' terms and licences.
+
+### Offline timeline checks
+
+With Node.js 24, run `node --test tests/progressive-burned-area.test.mjs` to verify the historical cut-off, deduplication and large perimeter handling. These tests use synthetic observations and require no map keys. The observation count tracks distinct FIRMS identifiers. Nearby observations can share one display footprint. A progressive footprint is an estimate until the official EFFIS perimeter is available.

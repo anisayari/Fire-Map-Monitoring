@@ -59,19 +59,19 @@ function pointInArea(
 ): boolean {
   let prepared = preparedAreaCache.get(area);
   if (!prepared) {
-    const latitudes = area.polygons.flatMap((ring) =>
-      ring.map(([candidateLatitude]) => candidateLatitude),
-    );
-    const longitudes = area.polygons.flatMap((ring) =>
-      ring.map(([, candidateLongitude]) => candidateLongitude),
-    );
+    // A detailed EFFIS boundary can exceed the JavaScript argument limit.
+    // Accumulate bounds in one pass without allocating two coordinate arrays.
+    const bounds = { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity };
+    for (const ring of area.polygons) {
+      for (const [lat, lon] of ring) {
+        bounds.west = Math.min(bounds.west, lon);
+        bounds.east = Math.max(bounds.east, lon);
+        bounds.south = Math.min(bounds.south, lat);
+        bounds.north = Math.max(bounds.north, lat);
+      }
+    }
     prepared = {
-      bounds: {
-        west: Math.min(...longitudes),
-        south: Math.min(...latitudes),
-        east: Math.max(...longitudes),
-        north: Math.max(...latitudes),
-      },
+      bounds,
       rings: area.polygons.map((ring) => {
         if (ring.length <= MAX_POINT_IN_POLYGON_VERTICES) return ring;
         const step = Math.ceil(
@@ -103,8 +103,10 @@ function pointInArea(
 }
 
 function detectionRadiusMeters(alert: FireAlert): number {
-  const resolution =
-    alert.resolutionMeters ?? (alert.sensorId === "MODIS_NRT" ? 1_000 : 375);
+  const resolution = alert.resolutionMeters !== null &&
+    Number.isFinite(alert.resolutionMeters) && alert.resolutionMeters > 0
+    ? alert.resolutionMeters
+    : alert.sensorId === "MODIS_NRT" ? 1_000 : 375;
   return Math.min(680, Math.max(280, resolution * 0.68));
 }
 
@@ -191,11 +193,21 @@ export function buildBurnedAreaTimeline(
   alerts: FireAlert[],
   selectedTime: string | null,
 ): DisplayedBurnedArea[] {
-  const targetTime = toTimestamp(selectedTime) ?? Date.now();
-  const alertTimeline = alerts
-    .filter((alert) => alert.source === "NASA FIRMS" && alert.sensorId)
-    .map((alert) => ({ alert, acquiredAt: new Date(alert.acquiredAt).getTime() }))
-    .filter(({ acquiredAt }) => Number.isFinite(acquiredAt) && acquiredAt <= targetTime);
+  const targetTime = selectedTime === null ? Date.now() : toTimestamp(selectedTime);
+  // An invalid historical selection must not reveal a later, finalized perimeter.
+  if (targetTime === null) return [];
+
+  const seen = new Set<string>();
+  const alertTimeline: Array<{ alert: FireAlert; acquiredAt: number }> = [];
+  for (const alert of alerts) {
+    if (alert.source !== "NASA FIRMS" || !alert.sensorId || seen.has(alert.id)) continue;
+    if (!Number.isFinite(alert.latitude) || Math.abs(alert.latitude) > 90 ||
+        !Number.isFinite(alert.longitude) || Math.abs(alert.longitude) > 180) continue;
+    const acquiredAt = toTimestamp(alert.acquiredAt);
+    if (acquiredAt === null || acquiredAt > targetTime) continue;
+    seen.add(alert.id);
+    alertTimeline.push({ alert, acquiredAt });
+  }
 
   return areas.flatMap((area): DisplayedBurnedArea[] => {
     const firedAt = toTimestamp(area.firedAt);
@@ -213,10 +225,12 @@ export function buildBurnedAreaTimeline(
       ];
     }
 
-    const detections = alertTimeline
-      .filter(({ acquiredAt }) => acquiredAt >= firedAt)
-      .map(({ alert }) => alert)
-      .filter((alert) => pointInArea(alert.latitude, alert.longitude, area));
+    const detections: FireAlert[] = [];
+    for (const { alert, acquiredAt } of alertTimeline) {
+      if (acquiredAt >= firedAt && pointInArea(alert.latitude, alert.longitude, area)) {
+        detections.push(alert);
+      }
+    }
     if (detections.length === 0) return [];
 
     const uniqueDetections = deduplicateDetections(detections);
