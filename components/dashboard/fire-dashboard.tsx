@@ -42,6 +42,7 @@ import type {
 } from "@/lib/types";
 import {
   DEFAULT_COUNTRY_CODE,
+  isCountryCode,
   getCountry,
   getCountryName,
   type AppLanguage,
@@ -54,13 +55,16 @@ import {
   translate,
   translateConfidence,
 } from "@/lib/i18n";
+import { HowToPanel, SettingsPanel } from "@/components/dashboard/config-panels";
 import {
+  checkAircraft,
+  checkDashboard,
   DEFAULT_REFRESH_PREFERENCES,
-  HowToPanel,
-  SettingsPanel,
+  readRefreshPreferences,
+  RefreshRequest,
   type RefreshPreferences,
   type RefreshSourceId,
-} from "@/components/dashboard/config-panels";
+} from "@/lib/dashboard-refresh";
 import { buildUnavailablePayload } from "@/lib/dashboard-defaults";
 
 const FireMap = dynamic(
@@ -183,6 +187,7 @@ function collectImageryMoments(
 async function requestDashboard(
   days: DashboardRange,
   country: CountryCode,
+  signal: AbortSignal,
 ) {
   const params = new URLSearchParams({
     days: String(days),
@@ -191,21 +196,23 @@ async function requestDashboard(
   });
   const response = await fetch(`/api/dashboard?${params}`, {
     cache: "no-store",
+    signal,
   });
   if (!response.ok) throw new Error(`API ${response.status}`);
-  return (await response.json()) as DashboardPayload;
+  return checkDashboard(await response.json(), country, days);
 }
 
-async function requestAircraft(country: CountryCode) {
+async function requestAircraft(country: CountryCode, signal: AbortSignal) {
   const params = new URLSearchParams({
     country,
     t: String(Date.now()),
   });
   const response = await fetch(`/api/aircraft?${params}`, {
     cache: "no-store",
+    signal,
   });
   if (!response.ok) throw new Error(`ADS-B API ${response.status}`);
-  return (await response.json()) as AircraftPayload;
+  return checkAircraft(await response.json(), country);
 }
 
 function ServiceStrip({
@@ -241,6 +248,8 @@ function ServiceStrip({
         return (
           <span
             className={`service-pill service-pill-${state}`}
+            role="img"
+            aria-label={`${service.label} · ${stateLabels[state]}`}
             title={`${service.label} · ${stateLabels[state]}`}
             key={service.id}
           >
@@ -348,7 +357,7 @@ function LayerPanel({
               </small>
             </div>
             {group.layers.map((layer) => {
-              const Icon = layerIcons[layer.kind];
+              const Icon = layerIcons[layer.kind] ?? MapIcon;
               const checked = visibleLayers.has(layer.id);
               const copy = getLayerCopy(language, layer.id, layer);
               return (
@@ -412,6 +421,7 @@ function LayerPanel({
 
 function NotificationDropdown({
   alerts,
+  feedNotice,
   unreadIds,
   open,
   onToggle,
@@ -420,6 +430,7 @@ function NotificationDropdown({
   language,
 }: {
   alerts: FireAlert[];
+  feedNotice: string | null;
   unreadIds: Set<string>;
   open: boolean;
   onToggle: () => void;
@@ -499,7 +510,7 @@ function NotificationDropdown({
             })}
             {!alerts.length ? (
               <div className="notification-empty">
-                {translate(language, "noDetections")}
+                {feedNotice ?? translate(language, "noDetections")}
               </div>
             ) : null}
           </div>
@@ -843,7 +854,9 @@ export function FireDashboard({
   const [loading, setLoading] = useState(true);
   const [aircraftLoading, setAircraftLoading] = useState(true);
   const [isDataPending, startDataTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [aircraftError, setAircraftError] = useState(false);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [alertCardOpen, setAlertCardOpen] = useState(false);
   const [aircraftCardOpen, setAircraftCardOpen] = useState(false);
@@ -860,75 +873,58 @@ export function FireDashboard({
     useState<AlertWindowMode>("cumulative");
   const timelineModeRef = useRef<TimelineMode>("all");
   const knownAlertIdsRef = useRef<Set<string> | null>(null);
-  const refreshInFlightRef = useRef<Promise<void> | null>(null);
-  const aircraftRefreshInFlightRef = useRef<Promise<void> | null>(null);
+  const [dashboardRequest] = useState(() => new RefreshRequest());
+  const [aircraftRequest] = useState(() => new RefreshRequest());
   const country = getCountry(countryCode);
 
   useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(
-        "fire-map-monitoring-preferences-v1",
-      );
-      if (!stored) return;
-      const parsed = JSON.parse(stored) as {
-        country?: CountryCode;
-        language?: AppLanguage;
-        observationDays?: DashboardRange;
-        refresh?: Partial<RefreshPreferences>;
-      };
-      const timer = window.setTimeout(() => {
-        if (
-          parsed.country &&
-          getCountry(parsed.country).code === parsed.country
-        ) {
-          setLoading(true);
-          setAircraftLoading(true);
-          setCountryCode(parsed.country);
+    // Restore before fetching or persisting so the default country cannot
+    // overwrite a stored choice or start an unnecessary first request.
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem("fire-map-monitoring-preferences-v1");
+        const saved = raw && JSON.parse(raw);
+        if (!saved || typeof saved !== "object") return;
+        const code = isCountryCode(saved.country) ? saved.country : DEFAULT_COUNTRY_CODE;
+        const range = [1, 7, 14, 30].includes(saved.observationDays)
+          ? saved.observationDays : 30;
+        if (["fr", "en", "es", "it"].includes(saved.language)) {
+          setLanguage(saved.language);
         }
-        if (
-          parsed.language &&
-          ["fr", "en", "es", "it"].includes(parsed.language)
-        ) {
-          setLanguage(parsed.language);
+        setRefreshPreferences(readRefreshPreferences(saved.refresh));
+        if (code !== DEFAULT_COUNTRY_CODE || range !== 30) {
+          const selected = getCountry(code);
+          setCountryCode(code);
+          setDays(range);
+          setAircraftLoading(selected.coverage.aircraft);
+          setData(buildUnavailablePayload(range, selected));
         }
-        if (
-          parsed.observationDays &&
-          [1, 7, 14, 30].includes(parsed.observationDays)
-        ) {
-          setLoading(true);
-          setDays(parsed.observationDays);
-        }
-        if (parsed.refresh) {
-          const migratedRefresh = {
-            ...parsed.refresh,
-            ...(parsed.refresh["adsb-aircraft"] === 1
-              ? { "adsb-aircraft": 0.5 }
-              : {}),
-          };
-          setRefreshPreferences((current) => ({
-            ...current,
-            ...migratedRefresh,
-          }));
-        }
-      }, 0);
-      return () => window.clearTimeout(timer);
-    } catch {
-      // Invalid local preferences should never block the live map.
-    }
+      } catch {
+        // Private browsing or damaged preferences must not block live data.
+      } finally {
+        setPreferencesLoaded(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
+    if (!preferencesLoaded) return;
     document.documentElement.lang = language;
-    window.localStorage.setItem(
-      "fire-map-monitoring-preferences-v1",
-      JSON.stringify({
-        country: countryCode,
-        language,
-        observationDays: days,
-        refresh: refreshPreferences,
-      }),
-    );
-  }, [countryCode, days, language, refreshPreferences]);
+    try {
+      window.localStorage.setItem(
+        "fire-map-monitoring-preferences-v1",
+        JSON.stringify({
+          country: countryCode,
+          language,
+          observationDays: days,
+          refresh: refreshPreferences,
+        }),
+      );
+    } catch {
+      // Settings remain active for this page even when storage is disabled.
+    }
+  }, [countryCode, days, language, preferencesLoaded, refreshPreferences]);
 
   const recordIncomingAlerts = useCallback((payload: DashboardPayload) => {
     const nextKnownIds = new Set(payload.alerts.map((alert) => alert.id));
@@ -940,9 +936,10 @@ export function FireDashboard({
       const incomingIds = payload.alerts
         .filter((alert) => !previousKnownIds.has(alert.id))
         .map((alert) => alert.id);
-      if (incomingIds.length) {
-        setUnreadAlertIds((current) => new Set([...incomingIds, ...current]));
-      }
+      setUnreadAlertIds((current) => new Set([
+        ...incomingIds,
+        ...[...current].filter((id) => nextKnownIds.has(id)),
+      ]));
     }
     knownAlertIdsRef.current = nextKnownIds;
   }, []);
@@ -992,94 +989,68 @@ export function FireDashboard({
   }, []);
 
   const refreshAircraft = useCallback(() => {
-    if (aircraftRefreshInFlightRef.current) {
-      return aircraftRefreshInFlightRef.current;
-    }
-    setAircraftLoading(true);
-    const request = requestAircraft(countryCode)
-      .then(applyAircraftPayload)
-      .catch(() => undefined)
-      .finally(() => {
-        aircraftRefreshInFlightRef.current = null;
-        setAircraftLoading(false);
-      });
-    aircraftRefreshInFlightRef.current = request;
-    return request;
-  }, [applyAircraftPayload, countryCode]);
+    if (!country.coverage.aircraft) return;
+    return aircraftRequest.run(
+      (signal) => requestAircraft(countryCode, signal),
+      {
+        apply: (payload) => {
+          setAircraftError(false);
+          applyAircraftPayload(payload);
+        },
+        failed: () => {
+          // A cached aircraft position must never appear to be live.
+          setAircraftError(true);
+          setAircraftData(null);
+          setSelectedAircraftId(null);
+          setAircraftCardOpen(false);
+        },
+        settled: () => setAircraftLoading(false),
+      },
+    );
+  }, [aircraftRequest, applyAircraftPayload, country.coverage.aircraft, countryCode]);
 
-  const refreshDashboard = useCallback(async () => {
+  const loadDashboard = useCallback((background = false) => {
+    return dashboardRequest.run(
+      (signal) => requestDashboard(days, countryCode, signal),
+      {
+        apply: (payload) => {
+          if (background) {
+            recordIncomingAlerts(payload);
+            setData(payload);
+          } else {
+            applyPayload(payload);
+          }
+          setError(false);
+        },
+        failed: () => setError(true),
+        settled: () => setLoading(false),
+      },
+      !background,
+    );
+  }, [applyPayload, countryCode, dashboardRequest, days, recordIncomingAlerts]);
+
+  const refreshDashboard = useCallback(() => {
     setLoading(true);
-    setError(null);
+    setError(false);
+    setAircraftLoading(country.coverage.aircraft);
     void refreshAircraft();
-    try {
-      const payload = await requestDashboard(days, countryCode);
-      applyPayload(payload);
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : translate(language, "unknownError"),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [applyPayload, countryCode, days, language, refreshAircraft]);
+    void loadDashboard();
+  }, [country.coverage.aircraft, loadDashboard, refreshAircraft]);
 
   useEffect(() => {
-    let active = true;
-    requestDashboard(days, countryCode)
-      .then((payload) => {
-        if (!active) return;
-        applyPayload(payload);
-        setError(null);
-      })
-      .catch((caught: unknown) => {
-        if (!active) return;
-        setError(
-          caught instanceof Error
-            ? caught.message
-            : "Dashboard request failed",
-        );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [applyPayload, countryCode, days]);
+    if (!preferencesLoaded) return;
+    void loadDashboard();
+    return () => dashboardRequest.cancel();
+  }, [dashboardRequest, loadDashboard, preferencesLoaded]);
 
   useEffect(() => {
-    let active = true;
-    requestAircraft(countryCode)
-      .then((payload) => {
-        if (active) applyAircraftPayload(payload);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setAircraftLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [applyAircraftPayload, countryCode]);
-
-  const silentRefresh = useCallback(() => {
-    if (refreshInFlightRef.current) return refreshInFlightRef.current;
-    const request = requestDashboard(days, countryCode)
-      .then((payload) => {
-        recordIncomingAlerts(payload);
-        setData(payload);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        refreshInFlightRef.current = null;
-      });
-    refreshInFlightRef.current = request;
-    return request;
-  }, [countryCode, days, recordIncomingAlerts]);
+    if (!preferencesLoaded) return;
+    void refreshAircraft();
+    return () => aircraftRequest.cancel();
+  }, [aircraftRequest, preferencesLoaded, refreshAircraft]);
 
   useEffect(() => {
+    if (!preferencesLoaded) return;
     const timers = (
       Object.entries(refreshPreferences) as Array<
         [RefreshSourceId, number]
@@ -1094,7 +1065,7 @@ export function FireDashboard({
         return country.coverage.effis;
       })
       .map(([, minutes]) =>
-        window.setInterval(() => void silentRefresh(), minutes * 60_000),
+        window.setInterval(() => void loadDashboard(true), minutes * 60_000),
       );
     return () => timers.forEach((timer) => window.clearInterval(timer));
   }, [
@@ -1102,15 +1073,15 @@ export function FireDashboard({
     country.coverage.firms,
     country.coverage.meteosat,
     country.coverage.sentinel,
+    loadDashboard,
+    preferencesLoaded,
     refreshPreferences,
-    silentRefresh,
   ]);
 
-  const aircraftReady = Boolean(aircraftData);
   const aircraftRefreshMinutes = refreshPreferences["adsb-aircraft"];
   useEffect(() => {
     if (
-      !aircraftReady ||
+      !preferencesLoaded ||
       !country.coverage.aircraft ||
       aircraftRefreshMinutes <= 0
     ) {
@@ -1122,7 +1093,7 @@ export function FireDashboard({
     );
     return () => window.clearInterval(timer);
   }, [
-    aircraftReady,
+    preferencesLoaded,
     aircraftRefreshMinutes,
     country.coverage.aircraft,
     refreshAircraft,
@@ -1209,8 +1180,10 @@ export function FireDashboard({
     setSelectedId(null);
     setAlertCardOpen(false);
     setNotificationsOpen(false);
-    setError(null);
+    setError(false);
     setIsPlaying(false);
+    setSelectedTime(null);
+    setData(buildUnavailablePayload(nextDays, country));
     setLoading(true);
     setDays(nextDays);
   };
@@ -1244,6 +1217,14 @@ export function FireDashboard({
     setCenterRequest((value) => value + 1);
   };
 
+  const feedNotice = loading || isDataPending
+    ? translate(language, "stateInitializing")
+    : error || data.alertFeed.state === "error"
+      ? translate(language, "feedUnavailable")
+      : data.alertFeed.state === "missing"
+        ? translate(language, "feedNotConfigured")
+        : null;
+
   const initializingSources = new Set<string>();
   if (loading || isDataPending) {
     initializingSources.add("sentinel-2");
@@ -1261,16 +1242,16 @@ export function FireDashboard({
           <strong>FIRE MAP</strong>
         </div>
         <ServiceStrip
-          sources={
-            aircraftData
-              ? [
-                  ...data.sources.filter(
-                    (source) => source.id !== "adsb-aircraft",
-                  ),
-                  aircraftData.source,
-                ]
-              : data.sources
-          }
+          sources={data.sources.map((source): SourceStatus => {
+            if (source.id === "adsb-aircraft") {
+              if (aircraftError) return { ...source, state: "error" };
+              return aircraftData?.source ?? source;
+            }
+            if (source.id === "nasa-viirs") {
+              return { ...source, state: error ? "error" : data.alertFeed.state };
+            }
+            return source;
+          })}
           initializingSources={initializingSources}
           language={language}
         />
@@ -1309,6 +1290,7 @@ export function FireDashboard({
           </button>
           <NotificationDropdown
             alerts={data.alerts}
+            feedNotice={feedNotice}
             unreadIds={unreadAlertIds}
             open={notificationsOpen}
             onToggle={() => setNotificationsOpen((open) => !open)}
@@ -1398,45 +1380,47 @@ export function FireDashboard({
           />
         ) : null}
 
-        <div
-          className="floating-window-control"
-          aria-label={translate(language, "alertWindow")}
-        >
-          <button
-            className={alertWindowMode === "cumulative" ? "is-active" : ""}
-            onClick={() => setAlertWindowMode("cumulative")}
-            aria-pressed={alertWindowMode === "cumulative"}
+        <div className="map-time-controls">
+          <div
+            className="floating-window-control"
+            aria-label={translate(language, "alertWindow")}
           >
-            {translate(language, "cumulative")}
-          </button>
-          <button
-            className={alertWindowMode === "last24h" ? "is-active" : ""}
-            onClick={() => setAlertWindowMode("last24h")}
-            aria-pressed={alertWindowMode === "last24h"}
-          >
-            24 h
-          </button>
-          <span>
-            {translate(language, "hotspots", {
-              count: visibleAlerts.length.toLocaleString(
-                LANGUAGE_TAGS[language],
-              ),
-            })}
-          </span>
-        </div>
+            <button
+              className={alertWindowMode === "cumulative" ? "is-active" : ""}
+              onClick={() => setAlertWindowMode("cumulative")}
+              aria-pressed={alertWindowMode === "cumulative"}
+            >
+              {translate(language, "cumulative")}
+            </button>
+            <button
+              className={alertWindowMode === "last24h" ? "is-active" : ""}
+              onClick={() => setAlertWindowMode("last24h")}
+              aria-pressed={alertWindowMode === "last24h"}
+            >
+              24 h
+            </button>
+            <span role="status" className={feedNotice ? "feed-notice" : undefined}>
+              {feedNotice ?? translate(language, visibleAlerts.length === 1 ? "oneHotspot" : "hotspots", {
+                count: visibleAlerts.length.toLocaleString(
+                  LANGUAGE_TAGS[language],
+                ),
+              })}
+            </span>
+          </div>
 
-        <FloatingTimeline
-          days={days}
-          onDaysChange={changeObservationDays}
-          moments={imageryMoments}
-          selectedTime={effectiveSelectedTime}
-          onTimeChange={setSelectedTime}
-          isPlaying={isPlaying}
-          onPlayingChange={setIsPlaying}
-          mode={timelineMode}
-          onModeChange={changeTimelineMode}
-          language={language}
-        />
+          <FloatingTimeline
+            days={days}
+            onDaysChange={changeObservationDays}
+            moments={imageryMoments}
+            selectedTime={effectiveSelectedTime}
+            onTimeChange={setSelectedTime}
+            isPlaying={isPlaying}
+            onPlayingChange={setIsPlaying}
+            mode={timelineMode}
+            onModeChange={changeTimelineMode}
+            language={language}
+          />
+        </div>
 
         <div className="live-map-notice">
           <ShieldCheck size={13} />
@@ -1459,7 +1443,11 @@ export function FireDashboard({
               setAlertCardOpen(false);
               setAircraftCardOpen(false);
               setAircraftData(null);
-              setError(null);
+              setError(false);
+              setAircraftError(false);
+              setNotificationsOpen(false);
+              setSelectedTime(null);
+              setIsPlaying(false);
               const nextInitialData = buildUnavailablePayload(
                 days,
                 getCountry(nextCountry),
@@ -1483,7 +1471,7 @@ export function FireDashboard({
                 ),
               );
               setLoading(true);
-              setAircraftLoading(true);
+              setAircraftLoading(getCountry(nextCountry).coverage.aircraft);
               setCountryCode(nextCountry);
             }}
             onObservationDaysChange={changeObservationDays}
@@ -1513,7 +1501,7 @@ export function FireDashboard({
                   : "newDetectionsCount",
                 { count: unreadAlertIds.size },
               )
-            : translate(language, "noNewDetection")}
+            : feedNotice ?? translate(language, "noNewDetection")}
         </span>
       </section>
     </main>

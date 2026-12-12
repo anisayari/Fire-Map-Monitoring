@@ -187,9 +187,14 @@ Each data source has a configurable refresh cadence under **Settings**:
 Satellite/fire-source choices range from 1 minute to 24 hours, plus disabled;
 ADS-B additionally offers 15- and 30-second cadences. A source is
 automatically disabled when the selected country is outside the supported
-coverage declared by the catalog. Refresh requests are coalesced in the client,
-while server-side provider caches prevent unnecessary duplicate upstream
-calls.
+coverage declared by the catalog. Changing country or date range cancels
+outdated map requests. Automatic refreshes skip overlapping requests. If
+the browser blocks local storage, the map still works during the current session.
+
+The hotspot count distinguishes a successful query with zero detections
+from an unavailable or unconfigured FIRMS feed. A malformed catalogue is
+isolated from the other sensors. Check the sensor layers for coverage.
+Zero satellite detections cannot rule out a fire.
 
 Notifications are generated from newly observed FIRMS identifiers returned by
 real refreshes. The header bell shows the unread count; its dropdown lists the
@@ -307,6 +312,14 @@ Next.js route handlers keep credentials server-side. Provider adapters live in
 Code is released under the MIT License. Satellite imagery, observations and
 third-party datasets retain their respective providers' terms and licences.
 
-### Offline timeline checks
+### Offline dashboard and timeline checks
 
-With Node.js 24, run `node --test tests/progressive-burned-area.test.mjs` to verify the historical cut-off, deduplication and large perimeter handling. These tests use synthetic observations and require no map keys. The observation count tracks distinct FIRMS identifiers. Nearby observations can share one display footprint. A progressive footprint is an estimate until the official EFFIS perimeter is available.
+With Node.js 24, run `npm test`. The suite uses synthetic observations and
+intercepts all provider requests. It covers FIRMS parsing and partial outages,
+delayed responses after a settings change, refresh retries, historical date
+cut-offs, duplicate observations and large perimeters. No API credentials are
+needed.
+
+The observation count tracks distinct FIRMS identifiers. Nearby observations
+can share one display footprint. A progressive footprint is an estimate until
+the official EFFIS perimeter is available.

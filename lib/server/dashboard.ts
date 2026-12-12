@@ -92,61 +92,24 @@ export async function buildDashboardPayload(
       getPyroSdisDataset(),
     ]);
 
-  const hasLiveAlerts = firms.alerts.length > 0;
+  const alerts = firms.alerts;
+  const hasLiveAlerts = alerts.length > 0;
   const hasLiveLayers =
     (earthEngine.ready && earthEngine.layers.length > 0) ||
     nasaGibs.ready ||
     meteosat.ready ||
     fireRisk.ready;
-  if (!hasLiveAlerts && !hasLiveLayers) {
-    const sources = buildDefaultSources(country).map((source) => {
-      if (source.id === "earth-engine" && earthEngine.error) {
-        return {
-          ...source,
-          state: "error" as const,
-          detail: earthEngine.error,
-        };
-      }
-      if (source.id === "nasa-viirs" && (firms.error || nasaGibs.error)) {
-        return {
-          ...source,
-          state: "error" as const,
-          detail: firms.error || nasaGibs.error || source.detail,
-        };
-      }
-      if (source.id === "meteosat-frp" && meteosat.error) {
-        return {
-          ...source,
-          state: "error" as const,
-          detail: meteosat.error,
-        };
-      }
-      if (source.id === "meteosat-risk" && fireRisk.error) {
-        return {
-          ...source,
-          state: "error" as const,
-          detail: fireRisk.error,
-        };
-      }
-      if (source.id === "pyro-sdis") {
-        return {
-          ...source,
-          state: pyroSdis.ready ? ("ready" as const) : ("error" as const),
-          detail: pyroSdis.ready
-            ? "Extrait annoté chargé depuis Hugging Face"
-            : pyroSdis.error || source.detail,
-        };
-      }
-      return source;
-    });
-    return {
-      ...fallback,
-      sources,
-      referenceDatasets: pyroSdis.datasets,
-    };
-  }
-
-  const alerts = firms.alerts;
+  const catalogueCount = `${firms.availableSensorIds.length}/4 catalogues FIRMS`;
+  const detections = `${alerts.length.toLocaleString("fr-FR")} détection${alerts.length > 1 ? "s" : ""}`;
+  const alertFeed: DashboardPayload["alertFeed"] = {
+    provider: "NASA FIRMS",
+    state: firms.error ? "error" : firms.configured ? "ready" : "missing",
+    detail: firms.error || (firms.configured
+      ? [detections, catalogueCount, firms.warning].filter(Boolean).join(" · ")
+      : "Clé FIRMS requise pour les détections ponctuelles"),
+    sensorCounts: firms.sensorCounts,
+  };
+  const firmsReady = alertFeed.state === "ready";
   const mode: DashboardMode =
     hasLiveAlerts && hasLiveLayers ? "live" : "partial";
   const sentinelReady = earthEngine.layers.some(
@@ -184,24 +147,12 @@ export async function buildDashboardPayload(
       };
     }
     if (source.id === "nasa-viirs") {
-      const ready =
-        earthEngine.ready ||
-        nasaGibs.ready ||
-        (firms.configured && !firms.error);
+      // The FIRMS points and NASA GIBS imagery are independent feeds.
       return {
         ...source,
-        state: ready ? "ready" : firms.error ? "error" : "missing",
-        detail: hasLiveAlerts
-          ? `${firms.alerts.length.toLocaleString("fr-FR")} détection${firms.alerts.length > 1 ? "s" : ""} · ${firms.availableSensorIds.length}/4 catalogues FIRMS${firms.warning ? ` · ${firms.warning}` : ""}`
-          : earthEngine.ready
-            ? "Couche thermique Earth Engine disponible"
-            : nasaGibs.ready
-              ? "Couche NOAA-20 active via NASA GIBS · points FIRMS à configurer"
-              : firms.error || nasaGibs.error || source.detail,
-        lastAcquisition:
-          alerts[0]?.acquiredAt ??
-          earthEngine.latestViirsAcquisition ??
-          nasaGibs.latestAcquisition,
+        state: alertFeed.state,
+        detail: alertFeed.detail,
+        lastAcquisition: alerts[0]?.acquiredAt ?? null,
       };
     }
     if (source.id === "meteosat-frp") {
@@ -236,6 +187,15 @@ export async function buildDashboardPayload(
     }
     return source;
   });
+
+  if (!firmsReady && !hasLiveLayers) {
+    return {
+      ...fallback,
+      alertFeed,
+      sources,
+      referenceDatasets: pyroSdis.datasets,
+    };
+  }
 
   const liveTimeline = [
     ...(nasaGibs.latestAcquisition
@@ -278,31 +238,14 @@ export async function buildDashboardPayload(
       mode === "live"
         ? "Surveillance active"
         : hasLiveAlerts
-          ? "Alertes live · imagerie partielle"
-          : meteosat.ready && nasaGibs.ready
-            ? hasLiveAlerts
-              ? "NASA + Meteosat live"
-              : "NASA + Meteosat live · aucune anomalie réelle"
-            : meteosat.ready
-              ? hasLiveAlerts
-                ? "Meteosat live · alertes FIRMS"
-                : "Meteosat live · aucune anomalie réelle"
-            : hasLiveAlerts
-              ? "Alertes FIRMS réelles · imagerie partielle"
-              : "Imagerie réelle · aucune anomalie réelle",
+          ? "Alertes FIRMS · imagerie indisponible"
+          : !firmsReady
+            ? "Imagerie disponible · détections FIRMS indisponibles"
+            : hasLiveLayers
+              ? "Imagerie disponible · aucune détection FIRMS"
+              : "FIRMS disponible · aucune détection",
     alerts,
-    alertFeed: {
-      provider: "NASA FIRMS",
-      state: firms.error ? "error" : firms.configured ? "ready" : "missing",
-      detail: firms.error
-        ? firms.error
-        : firms.configured
-          ? hasLiveAlerts
-            ? `${firms.alerts.length.toLocaleString("fr-FR")} anomalie${firms.alerts.length > 1 ? "s" : ""} réelle${firms.alerts.length > 1 ? "s" : ""} · ${firms.availableSensorIds.length}/4 catalogues reçus${firms.warning ? ` · ${firms.warning}` : ""}`
-            : `Aucune anomalie réelle reçue sur ${fallback.period.label.toLocaleLowerCase("fr-FR")}`
-          : "Clé FIRMS requise pour les détections ponctuelles",
-      sensorCounts: firms.sensorCounts,
-    },
+    alertFeed,
     layers: enrichFirmsLayers(
       mergeLayers(buildBaseLayers(country), [
         ...(nasaGibs.layer ? [nasaGibs.layer] : []),
@@ -321,6 +264,8 @@ export async function buildDashboardPayload(
         ? "Données satellitaires actives — confirmation humaine obligatoire."
         : hasLiveAlerts
           ? "Alertes FIRMS réelles et sources publiques actives — confirmation humaine obligatoire."
-          : "Aucune anomalie ponctuelle réelle détectée dans la période. Aucun scénario simulé n’est affiché.",
+          : firmsReady
+            ? "Aucune détection reçue des catalogues FIRMS disponibles sur cette période."
+            : "Les détections FIRMS sont indisponibles. L’imagerie seule ne permet pas de conclure à l’absence d’incendie.",
   };
 }

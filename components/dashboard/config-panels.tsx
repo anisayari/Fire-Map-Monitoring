@@ -25,22 +25,11 @@ import {
 } from "@/lib/i18n";
 import type { DashboardRange } from "@/lib/types";
 
-export type RefreshSourceId =
-  | "nasa-viirs"
-  | "sentinel-2"
-  | "meteosat-frp"
-  | "effis-burned-history"
-  | "adsb-aircraft";
-
-export type RefreshPreferences = Record<RefreshSourceId, number>;
-
-export const DEFAULT_REFRESH_PREFERENCES: RefreshPreferences = {
-  "nasa-viirs": 10,
-  "sentinel-2": 60,
-  "meteosat-frp": 15,
-  "effis-burned-history": 60,
-  "adsb-aircraft": 0.5,
-};
+import {
+  refreshOptionsFor,
+  type RefreshPreferences,
+  type RefreshSourceId,
+} from "@/lib/dashboard-refresh";
 
 const refreshSources = [
   { id: "nasa-viirs", label: "NASA FIRMS", coverage: "firms" },
@@ -50,8 +39,6 @@ const refreshSources = [
   { id: "adsb-aircraft", label: "ADS-B · aéronefs", coverage: "aircraft" },
 ] as const;
 
-const refreshOptions = [0, 1, 5, 10, 15, 30, 60, 360, 720, 1_440];
-const aircraftRefreshOptions = [0, 0.25, 0.5, 1, 5, 10, 15, 30, 60];
 const observationRanges: DashboardRange[] = [1, 7, 14, 30];
 
 function observationRangeLabel(
@@ -207,10 +194,7 @@ export function SettingsPanel({
                     onRefreshChange(source.id, Number(event.target.value))
                   }
                 >
-                  {(source.id === "adsb-aircraft"
-                    ? aircraftRefreshOptions
-                    : refreshOptions
-                  ).map((minutes) => (
+                  {refreshOptionsFor(source.id).map((minutes) => (
                     <option value={minutes} key={minutes}>
                       {refreshLabel(language, minutes)}
                     </option>

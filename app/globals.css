@@ -2163,7 +2163,7 @@ input:focus-visible {
   position: relative;
   width: 100%;
   height: 100dvh;
-  min-height: 560px;
+  min-height: 320px;
   overflow: hidden;
   background: var(--bg-deep);
 }
@@ -2497,8 +2497,6 @@ input:focus-visible {
 
 .map-region-chip,
 .floating-layers-trigger,
-.floating-window-control,
-.floating-timeline,
 .map-alert-card,
 .data-load-error,
 .live-map-notice {
@@ -2508,7 +2506,9 @@ input:focus-visible {
 }
 
 .data-load-error {
-  top: 66px;
+  top: 64px;
+  width: max-content;
+  max-width: calc(100% - 88px);
   left: 50%;
   display: flex;
   align-items: center;
@@ -2993,10 +2993,12 @@ input:focus-visible {
 }
 
 .map-alert-card {
+  z-index: 1100;
+  max-height: calc(100% - 88px);
   top: 76px;
   right: 18px;
   width: min(340px, calc(100% - 36px));
-  overflow: hidden;
+  overflow: auto;
   border: 1px solid rgb(117 147 165 / 35%);
   border-radius: 12px;
   background: rgb(6 19 28 / 95%);
@@ -3134,13 +3136,26 @@ input:focus-visible {
   cursor: pointer;
 }
 
+.map-time-controls {
+  position: absolute;
+  inset: auto 18px 28px;
+  z-index: 1000;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 820px) minmax(0, 1fr);
+  align-items: end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.floating-window-control,
 .floating-timeline {
-  left: 50%;
-  bottom: 28px;
-  width: min(820px, calc(100% - 430px));
-  min-width: 520px;
+  pointer-events: auto;
+  backdrop-filter: blur(14px);
+}
+
+.floating-timeline {
+  min-width: 0;
   padding: 12px 14px 14px;
-  transform: translateX(-50%);
   border: 1px solid rgb(117 147 165 / 35%);
   border-radius: 13px;
   background: rgb(5 18 27 / 88%);
@@ -3247,8 +3262,7 @@ input:focus-visible {
 }
 
 .floating-window-control {
-  left: 18px;
-  bottom: 28px;
+  justify-self: start;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -3282,6 +3296,13 @@ input:focus-visible {
   color: var(--muted);
   font-size: 9px;
   white-space: nowrap;
+}
+
+.floating-window-control > .feed-notice {
+  max-width: 115px;
+  color: #ffce99;
+  line-height: 1.3;
+  white-space: normal;
 }
 
 .live-map-notice {
@@ -3318,21 +3339,11 @@ input:focus-visible {
     justify-content: center;
     padding: 0;
   }
-
-  .floating-timeline {
-    width: min(720px, calc(100% - 300px));
-    min-width: 470px;
-  }
-
-  .floating-window-control > span {
-    display: none;
-  }
 }
 
 @media (max-width: 760px) {
   .fullscreen-map-app {
     --fullscreen-header-height: 58px;
-    min-height: 500px;
   }
 
   .fullscreen-header {
@@ -3373,10 +3384,7 @@ input:focus-visible {
     height: 7px;
   }
 
-  .header-refresh-button {
-    display: none;
-  }
-
+  .header-refresh-button,
   .header-text-button {
     width: 36px;
     height: 38px;
@@ -3445,14 +3453,14 @@ input:focus-visible {
     width: min(330px, calc(100% - 20px));
   }
 
+  .map-time-controls {
+    inset: auto 10px 12px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
   .floating-timeline {
-    right: 10px;
-    bottom: 12px;
-    left: 10px;
-    width: auto;
-    min-width: 0;
     padding: 10px;
-    transform: none;
   }
 
   .floating-timeline-topline {
@@ -3476,9 +3484,7 @@ input:focus-visible {
   }
 
   .floating-window-control {
-    right: 10px;
-    bottom: 132px;
-    left: auto;
+    justify-self: end;
   }
 
   .floating-window-control > span {
@@ -3518,5 +3524,31 @@ input:focus-visible {
   .fullscreen-map-stage .leaflet-control-zoom {
     margin-top: 55px;
     margin-left: 10px;
+  }
+}
+
+@media (max-width: 410px) {
+  .fullscreen-brand strong {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .fullscreen-header-actions {
+    gap: 5px;
+  }
+}
+
+@media (min-width: 500px) and (max-width: 760px) and (max-height: 500px) {
+  .floating-timeline-topline {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    margin-bottom: 4px;
+  }
+
+  .floating-timeline-options {
+    grid-column: auto;
+  }
+
+  .data-load-error {
+    top: 52px;
   }
 }
