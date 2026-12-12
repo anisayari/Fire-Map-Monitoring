@@ -59,6 +59,8 @@ import { HowToPanel, SettingsPanel } from "@/components/dashboard/config-panels"
 import {
   checkAircraft,
   checkDashboard,
+  nextDetectionHistory,
+  type DetectionHistory,
   DEFAULT_REFRESH_PREFERENCES,
   readRefreshPreferences,
   RefreshRequest,
@@ -218,9 +220,11 @@ async function requestAircraft(country: CountryCode, signal: AbortSignal) {
 function ServiceStrip({
   sources,
   initializingSources,
+  coverageNotice,
   language,
 }: {
   sources: SourceStatus[];
+  coverageNotice: string | null;
   initializingSources: ReadonlySet<string>;
   language: AppLanguage;
 }) {
@@ -245,12 +249,14 @@ function ServiceStrip({
           initializingSources.has(service.id) && sourceState !== "restricted"
             ? "loading"
             : sourceState;
+        const partial = service.id === "nasa-viirs" && state === "ready" && coverageNotice;
+        const label = `${service.label} · ${partial || stateLabels[state]}`;
         return (
           <span
-            className={`service-pill service-pill-${state}`}
+            className={`service-pill service-pill-${partial ? "partial" : state}`}
             role="img"
-            aria-label={`${service.label} · ${stateLabels[state]}`}
-            title={`${service.label} · ${stateLabels[state]}`}
+            aria-label={label}
+            title={label}
             key={service.id}
           >
             <i aria-hidden="true" />
@@ -439,14 +445,29 @@ function NotificationDropdown({
   language: AppLanguage;
 }) {
   const unreadCount = unreadIds.size;
+  const trigger = useRef<HTMLButtonElement>(null);
 
   return (
-    <div className="notification-shell">
+    <div
+      className="notification-shell"
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.preventDefault();
+          trigger.current?.focus();
+          onToggle();
+        }
+      }}
+      onBlur={(event) => {
+        if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onToggle();
+      }}
+    >
       <button
         className={`notification-trigger ${open ? "is-open" : ""}`}
         onClick={onToggle}
         aria-expanded={open}
-        aria-controls="notification-dropdown"
+        ref={trigger}
+        aria-controls={open ? "notification-dropdown" : undefined}
+        aria-label={unreadCount ? `${translate(language, "alerts")} · ${unreadCount}` : translate(language, "alerts")}
       >
         <Bell size={18} />
         <span>{translate(language, "alerts")}</span>
@@ -468,18 +489,27 @@ function NotificationDropdown({
               <small>{translate(language, "autoUpdate")}</small>
             </span>
             {unreadCount ? (
-              <button onClick={onMarkAllRead}>
+              <button onClick={() => {
+                trigger.current?.focus();
+                onMarkAllRead();
+              }}>
                 {translate(language, "markAllRead")}
               </button>
             ) : null}
           </div>
           <div className="notification-list">
+            {feedNotice && alerts.length > 0 ? (
+              <div className="notification-empty" role="status">{feedNotice}</div>
+            ) : null}
             {alerts.slice(0, 8).map((alert) => {
               const isUnread = unreadIds.has(alert.id);
               return (
                 <button
                   className={`notification-row ${isUnread ? "is-unread" : ""}`}
-                  onClick={() => onSelect(alert)}
+                  onClick={() => {
+                    trigger.current?.focus();
+                    onSelect(alert);
+                  }}
                   key={alert.id}
                 >
                   <span
@@ -866,7 +896,8 @@ export function FireDashboard({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [howToOpen, setHowToOpen] = useState(false);
-  const [unreadAlertIds, setUnreadAlertIds] = useState<Set<string>>(new Set());
+  const [history, setHistory] = useState<DetectionHistory | null>(null);
+  const unreadAlertIds = history?.unread ?? new Set<string>();
   const [centerRequest, setCenterRequest] = useState(0);
   const [focusZoom, setFocusZoom] = useState(10);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
@@ -875,8 +906,8 @@ export function FireDashboard({
   const [alertWindowMode, setAlertWindowMode] =
     useState<AlertWindowMode>("cumulative");
   const timelineModeRef = useRef<TimelineMode>("all");
-  const knownAlertIdsRef = useRef<Set<string> | null>(null);
-  const [dashboardRequest] = useState(() => new RefreshRequest());
+  // A 30-day window can require seven sequential 20-second FIRMS batches.
+  const [dashboardRequest] = useState(() => new RefreshRequest(150_000));
   const [aircraftRequest] = useState(() => new RefreshRequest());
   const country = getCountry(countryCode);
 
@@ -930,21 +961,7 @@ export function FireDashboard({
   }, [countryCode, days, language, preferencesLoaded, refreshPreferences]);
 
   const recordIncomingAlerts = useCallback((payload: DashboardPayload) => {
-    const nextKnownIds = new Set(payload.alerts.map((alert) => alert.id));
-    const previousKnownIds = knownAlertIdsRef.current;
-
-    if (!previousKnownIds) {
-      setUnreadAlertIds(new Set(payload.alerts.slice(0, 3).map((alert) => alert.id)));
-    } else {
-      const incomingIds = payload.alerts
-        .filter((alert) => !previousKnownIds.has(alert.id))
-        .map((alert) => alert.id);
-      setUnreadAlertIds((current) => new Set([
-        ...incomingIds,
-        ...[...current].filter((id) => nextKnownIds.has(id)),
-      ]));
-    }
-    knownAlertIdsRef.current = nextKnownIds;
+    setHistory((previous) => nextDetectionHistory(previous, payload));
   }, []);
 
   const applyPayload = useCallback(
@@ -1162,10 +1179,11 @@ export function FireDashboard({
     setAlertCardOpen(true);
     setAircraftCardOpen(false);
     setNotificationsOpen(false);
-    setUnreadAlertIds((current) => {
-      const next = new Set(current);
-      next.delete(alert.id);
-      return next;
+    setHistory((current) => {
+      if (!current) return current;
+      const unread = new Set(current.unread);
+      unread.delete(alert.id);
+      return { ...current, unread };
     });
   };
 
@@ -1178,8 +1196,7 @@ export function FireDashboard({
 
   const changeObservationDays = (nextDays: DashboardRange) => {
     if (nextDays === days) return;
-    knownAlertIdsRef.current = null;
-    setUnreadAlertIds(new Set());
+    setHistory(null);
     setSelectedId(null);
     setAlertCardOpen(false);
     setNotificationsOpen(false);
@@ -1228,6 +1245,14 @@ export function FireDashboard({
         ? translate(language, "feedNotConfigured")
         : null;
 
+  const coverage = data.alertFeed.coverage;
+  const coverageNotice = !feedNotice && coverage && coverage.available < coverage.total
+    ? translate(language, "partialCoverage", coverage)
+    : null;
+  const alertCount = translate(language, visibleAlerts.length === 1 ? "oneHotspot" : "hotspots", {
+    count: visibleAlerts.length.toLocaleString(LANGUAGE_TAGS[language]),
+  });
+
   const initializingSources = new Set<string>();
   if (loading || isDataPending) {
     initializingSources.add("sentinel-2");
@@ -1257,6 +1282,7 @@ export function FireDashboard({
             return source;
           })}
           initializingSources={initializingSources}
+          coverageNotice={coverageNotice}
           language={language}
         />
         <div className="fullscreen-header-actions">
@@ -1267,6 +1293,7 @@ export function FireDashboard({
               setSettingsOpen(false);
             }}
             aria-label={translate(language, "howTo")}
+            aria-haspopup="dialog"
             aria-expanded={howToOpen}
           >
             <BookOpen size={17} />
@@ -1279,6 +1306,7 @@ export function FireDashboard({
               setHowToOpen(false);
             }}
             aria-label={translate(language, "settings")}
+            aria-haspopup="dialog"
             aria-expanded={settingsOpen}
           >
             <Settings2 size={17} />
@@ -1294,12 +1322,12 @@ export function FireDashboard({
           </button>
           <NotificationDropdown
             alerts={data.alerts}
-            feedNotice={feedNotice}
+            feedNotice={feedNotice ?? coverageNotice}
             unreadIds={unreadAlertIds}
             open={notificationsOpen}
             onToggle={() => setNotificationsOpen((open) => !open)}
             onSelect={selectAlert}
-            onMarkAllRead={() => setUnreadAlertIds(new Set())}
+            onMarkAllRead={() => setHistory((current) => current && { ...current, unread: new Set<string>() })}
             language={language}
           />
         </div>
@@ -1412,12 +1440,8 @@ export function FireDashboard({
             >
               24 h
             </button>
-            <span role="status" className={feedNotice ? "feed-notice" : undefined}>
-              {feedNotice ?? translate(language, visibleAlerts.length === 1 ? "oneHotspot" : "hotspots", {
-                count: visibleAlerts.length.toLocaleString(
-                  LANGUAGE_TAGS[language],
-                ),
-              })}
+            <span role="status" className={feedNotice || coverageNotice ? "feed-notice" : undefined}>
+              {feedNotice ?? (coverageNotice ? `${alertCount} · ${coverageNotice}` : alertCount)}
             </span>
           </div>
 
@@ -1449,8 +1473,7 @@ export function FireDashboard({
             onLanguageChange={setLanguage}
             onCountryChange={(nextCountry) => {
               if (nextCountry === countryCode) return;
-              knownAlertIdsRef.current = null;
-              setUnreadAlertIds(new Set());
+              setHistory(null);
               setSelectedId(null);
               setSelectedAircraftId(null);
               setAlertCardOpen(false);
@@ -1506,7 +1529,7 @@ export function FireDashboard({
         ) : null}
 
         <span className="sr-only" aria-live="polite">
-          {unreadAlertIds.size
+          {feedNotice ?? (unreadAlertIds.size
             ? translate(
                 language,
                 unreadAlertIds.size === 1
@@ -1514,7 +1537,7 @@ export function FireDashboard({
                   : "newDetectionsCount",
                 { count: unreadAlertIds.size },
               )
-            : feedNotice ?? translate(language, "noNewDetection")}
+            : coverageNotice ?? translate(language, "noNewDetection"))}
         </span>
       </section>
     </main>

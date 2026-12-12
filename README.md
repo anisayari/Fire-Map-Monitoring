@@ -198,13 +198,22 @@ reload the visible layers without resetting the timeline or moving the map.
 
 The hotspot count distinguishes a successful query with zero detections
 from an unavailable or unconfigured FIRMS feed. A malformed catalogue is
-isolated from the other sensors. Check the sensor layers for coverage.
-Zero satellite detections cannot rule out a fire.
+isolated from the other sensors. When some catalogues are unavailable,
+the map shows the number of responding catalogues alongside the hotspot count.
+Partial responses expire from the server cache after one minute. Zero
+satellite detections cannot rule out a fire.
+
+A stalled layer or aircraft refresh times out after 30 seconds. The dashboard
+allows 150 seconds for the longest FIRMS window. Settings and Help keep
+keyboard navigation inside their panels. Escape closes either panel and
+returns focus to its opener.
 
 Notifications are generated from newly observed FIRMS identifiers returned by
-real refreshes. The header bell shows the unread count; its dropdown lists the
-new detection time, source and location. Notifications are in-browser and are
-not push notifications when the tab is closed.
+real refreshes. Previously seen identifiers survive a temporary feed outage
+so that restored detections do not sound like new observations. The header
+bell shows the unread count. Its dropdown lists the detection time, source
+and location. Escape returns focus to the bell. Notifications only appear
+while the tab is open.
 
 ## Live aircraft over France
 

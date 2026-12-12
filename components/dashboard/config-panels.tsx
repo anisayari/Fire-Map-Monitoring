@@ -1,5 +1,7 @@
 "use client";
 
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+
 import {
   Bell,
   CloudSun,
@@ -63,6 +65,49 @@ function refreshLabel(language: AppLanguage, minutes: number): string {
   return translate(language, "everyMinutes", { count: minutes });
 }
 
+function ConfigDialog({
+  children,
+  className,
+  label,
+  onClose,
+}: {
+  children: ReactNode;
+  className: string;
+  label: string;
+  onClose: () => void;
+}) {
+  const panel = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    if (!dialog) return;
+    // The top layer keeps Leaflet controls and the toolbar out of the tab order.
+    // Close before unmount so the browser restores focus to the opener.
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={panel}
+      className={className}
+      aria-label={label}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
 export function SettingsPanel({
   language,
   countryCode,
@@ -92,11 +137,10 @@ export function SettingsPanel({
   );
 
   return (
-    <section
+    <ConfigDialog
       className="config-panel settings-panel"
-      role="dialog"
-      aria-modal="true"
-      aria-label={translate(language, "settingsTitle")}
+      onClose={onClose}
+      label={translate(language, "settingsTitle")}
     >
       <div className="config-panel-heading">
         <span>
@@ -209,7 +253,7 @@ export function SettingsPanel({
           </p>
         </section>
       </div>
-    </section>
+    </ConfigDialog>
   );
 }
 
@@ -314,11 +358,10 @@ export function HowToPanel({
   onClose: () => void;
 }) {
   return (
-    <section
+    <ConfigDialog
       className="config-panel howto-panel"
-      role="dialog"
-      aria-modal="true"
-      aria-label={translate(language, "howToTitle")}
+      onClose={onClose}
+      label={translate(language, "howToTitle")}
     >
       <div className="config-panel-heading">
         <span>
@@ -362,6 +405,6 @@ export function HowToPanel({
           ))}
         </div>
       </div>
-    </section>
+    </ConfigDialog>
   );
 }
