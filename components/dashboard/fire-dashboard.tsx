@@ -856,6 +856,9 @@ export function FireDashboard({
   const [isDataPending, startDataTransition] = useTransition();
   const [error, setError] = useState(false);
   const [aircraftError, setAircraftError] = useState(false);
+  const [effisError, setEffisError] = useState(false);
+  const [windError, setWindError] = useState(false);
+  const [layerRefresh, setLayerRefresh] = useState(0);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [alertCardOpen, setAlertCardOpen] = useState(false);
@@ -1030,6 +1033,7 @@ export function FireDashboard({
   }, [applyPayload, countryCode, dashboardRequest, days, recordIncomingAlerts]);
 
   const refreshDashboard = useCallback(() => {
+    setLayerRefresh((current) => current + 1);
     setLoading(true);
     setError(false);
     setAircraftLoading(country.coverage.aircraft);
@@ -1061,15 +1065,14 @@ export function FireDashboard({
         if (source === "nasa-viirs") return country.coverage.firms;
         if (source === "sentinel-2") return country.coverage.sentinel;
         if (source === "meteosat-frp") return country.coverage.meteosat;
-        if (source === "adsb-aircraft") return false;
-        return country.coverage.effis;
+        // Aircraft and viewport-specific EFFIS perimeters have their own timers.
+        return false;
       })
       .map(([, minutes]) =>
         window.setInterval(() => void loadDashboard(true), minutes * 60_000),
       );
     return () => timers.forEach((timer) => window.clearInterval(timer));
   }, [
-    country.coverage.effis,
     country.coverage.firms,
     country.coverage.meteosat,
     country.coverage.sentinel,
@@ -1243,6 +1246,7 @@ export function FireDashboard({
         </div>
         <ServiceStrip
           sources={data.sources.map((source): SourceStatus => {
+            if (source.id === "effis-burned-history" && effisError) return { ...source, state: "error" };
             if (source.id === "adsb-aircraft") {
               if (aircraftError) return { ...source, state: "error" };
               return aircraftData?.source ?? source;
@@ -1312,6 +1316,10 @@ export function FireDashboard({
           onAircraftSelect={selectAircraft}
           visibleLayers={visibleLayers}
           hideViirsRaster={timelineMode === "sentinel"}
+          layerRefresh={layerRefresh}
+          effisRefreshMinutes={refreshPreferences["effis-burned-history"]}
+          onWindError={setWindError}
+          onEffisError={setEffisError}
           opacities={opacities}
           centerRequest={centerRequest}
           focusZoom={focusZoom}
@@ -1319,10 +1327,15 @@ export function FireDashboard({
           language={language}
         />
 
-        {error ? (
+        {error || effisError || windError ? (
           <div className="data-load-error" role="alert">
-            <span>{translate(language, "loadErrorTitle")}</span>
-            <button onClick={() => void refreshDashboard()}>
+            <span>
+              {error
+                ? translate(language, "loadErrorTitle")
+                : [effisError && "EFFIS", windError && translate(language, "windAt10m"),
+                    translate(language, "unavailable")].filter(Boolean).join(" · ")}
+            </span>
+            <button onClick={() => error ? refreshDashboard() : setLayerRefresh((current) => current + 1)}>
               {translate(language, "retry")}
             </button>
           </div>

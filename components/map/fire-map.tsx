@@ -1,7 +1,7 @@
 "use client";
 
 import L from "leaflet";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   CircleMarker,
   MapContainer,
@@ -22,7 +22,6 @@ import type {
   LiveAircraft,
   LayerFrame,
   MapLayer,
-  WindPayload,
   WindPoint,
 } from "@/lib/types";
 import type { AppLanguage, CountryCode } from "@/lib/countries";
@@ -33,6 +32,8 @@ import {
   translate,
   translateConfidence,
 } from "@/lib/i18n";
+import { checkBurnedAreas, checkWind, clipBounds, type Bbox } from "@/lib/map-layers";
+import { RefreshRequest } from "@/lib/dashboard-refresh";
 import { buildBurnedAreaTimeline } from "@/lib/progressive-burned-area";
 
 const FIRMS_LAYER_BY_SENSOR: Record<FirmsSensorId, string> = {
@@ -187,8 +188,81 @@ function buildWindIcon(point: WindPoint, opacity: number) {
   });
 }
 
+type LayerQuery<T> = {
+  key: string;
+  load: (signal: AbortSignal) => Promise<T[]>;
+};
+
+// Leaflet dispatches both zoomend and moveend for a single zoom. Coalesce
+// those events, but invalidate pending work even when leaving layer coverage.
+function useViewportLayer<T>(
+  query: () => LayerQuery<T> | null,
+  onError: (failed: boolean) => void,
+  minutes: number,
+) {
+  const [values, setValues] = useState<T[]>([]);
+  const [request] = useState(() => new RefreshRequest());
+  const lastKey = useRef("");
+
+  const update = useCallback((force = false) => {
+    const next = query();
+    if (!next) {
+      request.cancel();
+      lastKey.current = "";
+      setValues([]);
+      onError(false);
+      return;
+    }
+    const moved = next.key !== lastKey.current;
+    if (!moved && !force) return;
+    if (moved) setValues([]);
+    lastKey.current = next.key;
+    onError(false);
+    void request.run(next.load, {
+      apply: setValues,
+      failed: () => {
+        lastKey.current = "";
+        setValues([]);
+        onError(true);
+      },
+      settled: () => {},
+    }, true);
+  }, [onError, query, request]);
+
+  useMapEvents({ moveend: () => update(), zoomend: () => update() });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => update(), 0);
+    return () => window.clearTimeout(timer);
+  }, [update]);
+
+  // A new timeline frame must not postpone the periodic refresh.
+  const refresh = useEffectEvent(() => update(true));
+  useEffect(() => {
+    if (minutes <= 0) return;
+    const timer = window.setInterval(() => refresh(), minutes * 60_000);
+    return () => window.clearInterval(timer);
+  }, [minutes]);
+
+  useEffect(() => () => {
+    request.cancel();
+    lastKey.current = "";
+    onError(false);
+  }, [onError, request]);
+
+  return values;
+}
+
+function visibleBounds(map: L.Map, country: Bbox, padding = 0) {
+  const bounds = map.getBounds().pad(padding);
+  return clipBounds([
+    bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth(),
+  ], country);
+}
+
 function EffisBurnedAreaLayer({
-  visible,
+  refreshMinutes,
+  onError,
   opacity,
   selectedTime,
   periodStart,
@@ -197,7 +271,8 @@ function EffisBurnedAreaLayer({
   countryBbox,
   language,
 }: {
-  visible: boolean;
+  onError: (failed: boolean) => void;
+  refreshMinutes: number;
   opacity: number;
   selectedTime: string | null;
   periodStart: string;
@@ -207,83 +282,32 @@ function EffisBurnedAreaLayer({
   language: AppLanguage;
 }) {
   const map = useMap();
-  const [areas, setAreas] = useState<BurnedArea[]>([]);
-  const requestCounter = useRef(0);
-  const lastKey = useRef("");
-
-  const loadAreas = useCallback(async () => {
-    if (!visible) {
-      requestCounter.current += 1;
-      lastKey.current = "";
-      setAreas([]);
-      return;
-    }
-    if (map.getZoom() < 9) {
-      setAreas([]);
-      lastKey.current = "";
-      return;
-    }
-
-    const bounds = map.getBounds().pad(0.08);
-    const [countryWest, countrySouth, countryEast, countryNorth] = countryBbox;
-    const west = Math.max(countryWest, bounds.getWest());
-    const south = Math.max(countrySouth, bounds.getSouth());
-    const east = Math.min(countryEast, bounds.getEast());
-    const north = Math.min(countryNorth, bounds.getNorth());
-    if (west >= east || south >= north) {
-      setAreas([]);
-      return;
-    }
-
-    const selectedDay = (selectedTime ?? new Date().toISOString()).slice(0, 10);
-    const observationStart = periodStart.slice(0, 10);
-    const until = `${selectedDay}T23:59:59.999Z`;
-    const key = [west, south, east, north]
-      .map((coordinate) => coordinate.toFixed(3))
-      .concat(observationStart, selectedDay)
-      .join(":");
-    if (key === lastKey.current) return;
-    lastKey.current = key;
-    const requestId = ++requestCounter.current;
-
-    try {
-      const params = new URLSearchParams({
-        bbox: [west, south, east, north].join(","),
-        since: periodStart,
-        until,
-        country: countryCode,
-      });
-      const response = await fetch(`/api/effis?${params}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`EFFIS ${response.status}`);
-      const payload = (await response.json()) as { areas: BurnedArea[] };
-      if (requestId === requestCounter.current) {
-        setAreas(payload.areas);
-      }
-    } catch {
-      if (requestId === requestCounter.current) {
-        lastKey.current = "";
-      }
-    }
-  }, [countryBbox, countryCode, map, periodStart, selectedTime, visible]);
-
-  useMapEvents({
-    moveend: () => void loadAreas(),
-    zoomend: () => void loadAreas(),
-  });
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void loadAreas(), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadAreas]);
+  const query = useCallback((): LayerQuery<BurnedArea> | null => {
+    if (map.getZoom() < 9) return null;
+    const bbox = visibleBounds(map, countryBbox, 0.08);
+    if (!bbox) return null;
+    const day = (selectedTime ?? new Date().toISOString()).slice(0, 10);
+    const params = new URLSearchParams({
+      bbox: bbox.join(","),
+      since: periodStart,
+      until: day + "T23:59:59.999Z",
+      country: countryCode,
+    });
+    return {
+      key: [countryCode, ...bbox.map((v) => v.toFixed(5)), periodStart.slice(0, 10), day].join(":"),
+      async load(signal) {
+        const response = await fetch("/api/effis?" + params, { cache: "no-store", signal });
+        if (!response.ok) throw new Error("EFFIS " + response.status);
+        return checkBurnedAreas(await response.json(), countryCode);
+      },
+    };
+  }, [countryBbox, countryCode, map, periodStart, selectedTime]);
+  const areas = useViewportLayer(query, onError, refreshMinutes);
 
   const displayedAreas = useMemo(
     () => buildBurnedAreaTimeline(areas, alerts, selectedTime),
     [alerts, areas, selectedTime],
   );
-
-  if (!visible) return null;
 
   return (
     <>
@@ -381,76 +405,45 @@ const WIND_ATTRIBUTION =
   'Données météo © <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>';
 
 function WindVectorLayer({
-  visible,
+  countryBbox,
+  onError,
   opacity,
   countryCode,
   language,
 }: {
-  visible: boolean;
+  onError: (failed: boolean) => void;
   opacity: number;
   countryCode: CountryCode;
+  countryBbox: Bbox;
   language: AppLanguage;
 }) {
   const map = useMap();
-  const [points, setPoints] = useState<WindPoint[]>([]);
-  const lastKey = useRef("");
-
-  const loadWind = useCallback(async () => {
-    if (!visible) return;
-    const bounds = map.getBounds();
-    const bbox = [
-      bounds.getWest(),
-      bounds.getSouth(),
-      bounds.getEast(),
-      bounds.getNorth(),
-    ];
-    const key = [countryCode, ...bbox.map((value) => value.toFixed(2))].join(":");
-    if (key === lastKey.current) return;
-    lastKey.current = key;
-
-    try {
-      const params = new URLSearchParams({
-        country: countryCode,
-        bbox: bbox.join(","),
-        t: String(Date.now()),
-      });
-      const response = await fetch(`/api/wind?${params}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`Wind API ${response.status}`);
-      const payload = (await response.json()) as WindPayload;
-      if (payload.state !== "ready") throw new Error(payload.detail);
-      setPoints(payload.points);
-    } catch {
-      lastKey.current = "";
-      setPoints([]);
-    }
-  }, [countryCode, map, visible]);
+  const query = useCallback((): LayerQuery<WindPoint> | null => {
+    const bbox = visibleBounds(map, countryBbox);
+    if (!bbox) return null;
+    const params = new URLSearchParams({ country: countryCode, bbox: bbox.join(",") });
+    return {
+      key: [countryCode, ...bbox.map((v) => v.toFixed(5))].join(":"),
+      async load(signal) {
+        const response = await fetch("/api/wind?" + params, { cache: "no-store", signal });
+        if (!response.ok) throw new Error("Wind API " + response.status);
+        return checkWind(await response.json(), countryCode);
+      },
+    };
+  }, [countryCode, countryBbox, map]);
+  const points = useViewportLayer(query, onError, 5);
 
   useEffect(() => {
-    if (!visible) {
-      lastKey.current = "";
-      return;
-    }
     map.attributionControl.addAttribution(WIND_ATTRIBUTION);
-    const timer = window.setTimeout(() => void loadWind(), 0);
-    return () => {
-      window.clearTimeout(timer);
-      map.attributionControl.removeAttribution(WIND_ATTRIBUTION);
-    };
-  }, [loadWind, map, visible]);
+    return () => { map.attributionControl.removeAttribution(WIND_ATTRIBUTION); };
+  }, [map]);
 
-  useMapEvents({
-    moveend: () => void loadWind(),
-    zoomend: () => void loadWind(),
-  });
-
-  if (!visible) return null;
   return (
     <>
       {points.map((point) => (
         <Marker
-          key={`${point.id}-${point.latitude}-${point.longitude}`}
+          // Leaflet initializes the native title once per marker instance.
+          key={[point.id, point.latitude, point.longitude, language, Math.round(point.speedKmh)].join(":")}
           position={[point.latitude, point.longitude]}
           icon={buildWindIcon(point, opacity)}
           zIndexOffset={200}
@@ -487,7 +480,8 @@ function CameraController({
   const handledCenterRequest = useRef(0);
 
   useEffect(() => {
-    window.setTimeout(() => map.invalidateSize(), 120);
+    const timer = window.setTimeout(() => map.invalidateSize(), 120);
+    return () => window.clearTimeout(timer);
   }, [map]);
 
   useEffect(() => {
@@ -521,6 +515,10 @@ export function FireMap({
   onAircraftSelect,
   visibleLayers,
   hideViirsRaster,
+  layerRefresh,
+  effisRefreshMinutes,
+  onEffisError,
+  onWindError,
   opacities,
   centerRequest,
   focusZoom,
@@ -536,6 +534,10 @@ export function FireMap({
   onAircraftSelect: (aircraft: LiveAircraft) => void;
   visibleLayers: Set<string>;
   hideViirsRaster: boolean;
+  layerRefresh: number;
+  effisRefreshMinutes: number;
+  onEffisError: (failed: boolean) => void;
+  onWindError: (failed: boolean) => void;
   opacities: Record<string, number>;
   centerRequest: number;
   focusZoom: number;
@@ -617,22 +619,30 @@ export function FireMap({
           />
         )
       ))}
-      <WindVectorLayer
-        visible={visibleLayers.has("wind-10m")}
-        opacity={opacities["wind-10m"] ?? 0.78}
-        countryCode={data.region.code}
-        language={language}
-      />
-      <EffisBurnedAreaLayer
-        visible={visibleLayers.has("effis-burned-history")}
-        opacity={zoneOpacity}
-        selectedTime={selectedTime}
-        periodStart={data.period.start}
-        alerts={data.alerts}
-        countryCode={data.region.code}
-        countryBbox={data.region.bbox}
-        language={language}
-      />
+      {visibleLayers.has("wind-10m") && (
+        <WindVectorLayer
+          key={"wind-" + layerRefresh}
+          onError={onWindError}
+          opacity={opacities["wind-10m"] ?? 0.78}
+          countryCode={data.region.code}
+          countryBbox={data.region.bbox}
+          language={language}
+        />
+      )}
+      {visibleLayers.has("effis-burned-history") && (
+        <EffisBurnedAreaLayer
+          key={"effis-" + layerRefresh}
+          refreshMinutes={effisRefreshMinutes}
+          onError={onEffisError}
+          opacity={zoneOpacity}
+          selectedTime={selectedTime}
+          periodStart={data.period.start}
+          alerts={data.alerts}
+          countryCode={data.region.code}
+          countryBbox={data.region.bbox}
+          language={language}
+        />
+      )}
       {alerts
         .filter((alert) => isAlertLayerVisible(alert, visibleLayers))
         .filter((alert) => alert.id !== selectedAlert?.id)

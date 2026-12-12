@@ -174,7 +174,7 @@ the Netherlands.
 
 ## Refresh and notifications
 
-Each data source has a configurable refresh cadence under **Settings**:
+Use **Settings** to choose how often the following sources refresh.
 
 | Source | Default |
 | --- | ---: |
@@ -184,12 +184,17 @@ Each data source has a configurable refresh cadence under **Settings**:
 | EFFIS burned-area history | 60 minutes |
 | ADS-B aircraft | 30 seconds |
 
-Satellite/fire-source choices range from 1 minute to 24 hours, plus disabled;
+Satellite and fire sources can refresh every 1 minute to 24 hours, or be disabled.
 ADS-B additionally offers 15- and 30-second cadences. A source is
 automatically disabled when the selected country is outside the supported
 coverage declared by the catalog. Changing country or date range cancels
 outdated map requests. Automatic refreshes skip overlapping requests. If
 the browser blocks local storage, the map still works during the current session.
+
+EFFIS loads perimeters at zoom level 9 and above. It refreshes the visible
+area on its own schedule. Zooming out or hiding the layer cancels pending
+requests. If the EFFIS or wind service fails, use **Retry** on the map to
+reload the visible layers without resetting the timeline or moving the map.
 
 The hotspot count distinguishes a successful query with zero detections
 from an unavailable or unconfigured FIRMS feed. A malformed catalogue is
@@ -230,11 +235,15 @@ ADS-B.
 ## Wind field
 
 The **Surface wind** layer requests `GET /api/wind` whenever the visible map
-extent changes. The server samples a 9 × 7 grid inside the selected national
+extent changes and every five minutes while the layer is visible.
+The server samples a 9 × 7 grid inside the selected national
 boundary and returns current Open-Meteo `wind_speed_10m`,
 `wind_direction_10m` and `wind_gusts_10m` values. Grid density therefore stays
 useful at both national and local zoom levels. Animated streaks point towards
-the air-flow direction; clicking one shows the underlying real values.
+the air-flow direction. Select one to inspect the model values. The vectors
+show the current wind even when the fire timeline is set to a historical date.
+The server skips samples without a valid model time, speed or direction and
+does not cache failed requests.
 
 Selecting a marker shows callsign, registration, ICAO type, altitude, speed and
 position age. Firefighting classification is an open-data inference, not an
@@ -261,7 +270,7 @@ feed.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/dashboard?days=30&country=FR` | Aggregated source status, alerts, imagery frames, layers and timeline data |
-| `GET /api/effis?country=FR&since=...&until=...` | Country- and observation-window-filtered EFFIS burned-area geometry |
+| `GET /api/effis?country=FR&bbox=5.5,43,7,44.5&since=...&until=...` | Country- and observation-window-filtered EFFIS burned-area geometry |
 | `GET /api/aircraft?country=FR` | Live, deduplicated and country-filtered ADS-B aircraft positions |
 | `GET /api/wind?country=FR&bbox=5.5,43,7,44.5` | Current Open-Meteo 10 m wind vectors for the visible extent |
 | `GET /api/health` | Service readiness without returning credentials |
@@ -317,7 +326,7 @@ third-party datasets retain their respective providers' terms and licences.
 With Node.js 24, run `npm test`. The suite uses synthetic observations and
 intercepts all provider requests. It covers FIRMS parsing and partial outages,
 delayed responses after a settings change, refresh retries, historical date
-cut-offs, duplicate observations and large perimeters. No API credentials are
+cut-offs, wind grids, EFFIS outages, duplicate observations and large perimeters. No API credentials are
 needed.
 
 The observation count tracks distinct FIRMS identifiers. Nearby observations

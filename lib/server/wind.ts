@@ -2,8 +2,7 @@ import "server-only";
 import type { MonitoredCountry } from "@/lib/countries";
 import { filterToCountry } from "@/lib/server/country-geometry";
 import type { WindPayload, WindPoint } from "@/lib/types";
-
-type Bbox = [number, number, number, number];
+import { readUtcTime, type Bbox } from "@/lib/map-layers";
 
 interface OpenMeteoCurrent {
   time?: unknown;
@@ -59,7 +58,7 @@ function buildGrid(bbox: Bbox): Array<{ latitude: number; longitude: number }> {
 }
 
 function cacheKey(country: MonitoredCountry, bbox: Bbox): string {
-  return [country.code, ...bbox.map((value) => value.toFixed(2))].join(":");
+  return [country.code, ...bbox.map((value) => value.toFixed(5))].join(":");
 }
 
 function errorPayload(
@@ -122,26 +121,30 @@ async function loadWindField(
   const raw = (await response.json()) as OpenMeteoLocation | OpenMeteoLocation[];
   const locations = Array.isArray(raw) ? raw : [raw];
   const points: WindPoint[] = [];
+  let lastAcquisition: string | null = null;
   for (let index = 0; index < requestedPoints.length; index += 1) {
     const current = locations[index]?.current;
     const speedKmh = numberValue(current?.wind_speed_10m);
     const directionDegrees = numberValue(current?.wind_direction_10m);
-    if (speedKmh === null || directionDegrees === null) continue;
-    const observedAt =
-      typeof current?.time === "string"
-        ? new Date(`${current.time}Z`).toISOString()
-        : new Date().toISOString();
+    const observedAt = readUtcTime(current?.time);
+    if (!observedAt || speedKmh === null || speedKmh < 0 || directionDegrees === null ||
+        directionDegrees < 0 || directionDegrees > 360) continue;
+    if (!lastAcquisition || observedAt > lastAcquisition) lastAcquisition = observedAt;
+    const gustKmh = numberValue(current?.wind_gusts_10m);
     points.push({
       id: `wind-${index}`,
       latitude: requestedPoints[index].latitude,
       longitude: requestedPoints[index].longitude,
       speedKmh,
-      gustKmh: numberValue(current?.wind_gusts_10m),
+      gustKmh: gustKmh !== null && gustKmh >= 0 ? gustKmh : null,
       directionDegrees,
       observedAt,
     });
   }
 
+  if (!points.length) {
+    return errorPayload(country, "Aucune mesure de vent valide pour la zone visible.");
+  }
   const generatedAt = new Date().toISOString();
   const detail = `${points.length} vecteurs réels · vent à 10 m · modèle actualisé Open-Meteo`;
   return {
@@ -156,7 +159,7 @@ async function loadWindField(
       provider: "Open-Meteo",
       state: "ready",
       detail,
-      lastAcquisition: points.at(0)?.observedAt ?? generatedAt,
+      lastAcquisition,
       url: SOURCE_URL,
     },
   };
@@ -174,6 +177,7 @@ export async function getWindField(
 
   const request = loadWindField(country, bbox)
     .then((payload) => {
+      if (payload.state !== "ready") return payload;
       pruneCache(Date.now());
       cache.set(key, {
         expiresAt: Date.now() + CACHE_DURATION_MS,

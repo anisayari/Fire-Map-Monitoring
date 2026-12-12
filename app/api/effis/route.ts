@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readBounds, readUtcTime, type Bbox } from "@/lib/map-layers";
 import type { BurnedArea } from "@/lib/types";
 import {
   DEFAULT_COUNTRY_CODE,
@@ -14,26 +15,15 @@ const EFFIS_WFS_URL =
   "https://maps.effis.emergency.copernicus.eu/effis";
 const MAX_FEATURES = 250;
 
-type Bbox = [number, number, number, number];
-
 function parseBbox(
   value: string | null,
   country: MonitoredCountry,
 ): Bbox | null {
-  if (!value) return null;
-  const values = value.split(",").map(Number);
-  if (
-    values.length !== 4 ||
-    values.some((candidate) => !Number.isFinite(candidate))
-  ) {
-    return null;
-  }
-
+  const values = readBounds(value);
+  if (!values) return null;
   const [west, south, east, north] = values;
   const [countryWest, countrySouth, countryEast, countryNorth] = country.bbox;
   if (
-    west >= east ||
-    south >= north ||
     west < countryWest - 1 ||
     east > countryEast + 1 ||
     south < countrySouth - 1 ||
@@ -65,30 +55,34 @@ function decodeXml(value: string): string {
 
 function toIsoDate(value: string | null): string | null {
   if (!value) return null;
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const date = new Date(`${normalized}${normalized.endsWith("Z") ? "" : "Z"}`);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  const normalized = value.replace(" ", "T");
+  return readUtcTime(normalized.length === 10 ? normalized + "T00:00" : normalized);
 }
 
 function parseRing(value: string): Array<[number, number]> {
-  return value
-    .trim()
-    .split(/\s+/)
-    .map((pair) => pair.split(",").map(Number))
-    .filter(
-      (pair): pair is [number, number] =>
-        pair.length >= 2 &&
-        Number.isFinite(pair[0]) &&
-        Number.isFinite(pair[1]),
-    )
-    .map(([longitude, latitude]) => [latitude, longitude] as [number, number]);
+  const ring: Array<[number, number]> = [];
+  for (const pair of value.trim().split(/\s+/)) {
+    const [lon, lat] = pair.split(",");
+    const longitude = Number(lon);
+    const latitude = Number(lat);
+    // Joining the vertices on either side of a bad point invents a boundary.
+    if (!lon || !lat || !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+        !Number.isFinite(latitude) || Math.abs(latitude) > 90) return [];
+    ring.push([latitude, longitude]);
+  }
+  const last = ring.at(-1);
+  if (!last || ring[0][0] !== last[0] || ring[0][1] !== last[1]) return [];
+  return ring;
 }
 
 function parseBurnedAreas(
   xml: string,
   countryCode: string,
+  since: Date,
+  until: Date,
 ): BurnedArea[] {
   const areas: BurnedArea[] = [];
+  const seen = new Set<string>();
   const members = xml.matchAll(
     /<gml:featureMember>([\s\S]*?)<\/gml:featureMember>/g,
   );
@@ -101,7 +95,8 @@ function parseBurnedAreas(
     const geometry = block.match(
       /<ms:msGeometry>([\s\S]*?)<\/ms:msGeometry>/,
     )?.[1];
-    if (!id || !firedAt || country !== countryCode || !geometry) continue;
+    if (!id || seen.has(id) || !firedAt || country !== countryCode || !geometry ||
+        Date.parse(firedAt) < since.getTime() || Date.parse(firedAt) > until.getTime()) continue;
 
     const polygons = Array.from(
       geometry.matchAll(
@@ -111,7 +106,8 @@ function parseBurnedAreas(
     ).filter((ring) => ring.length >= 4);
     if (polygons.length === 0) continue;
 
-    const rawArea = Number(xmlText(block, "AREA_HA"));
+    seen.add(id);
+    const rawArea = Number(xmlText(block, "AREA_HA") ?? NaN);
     areas.push({
       id: `effis-${id}`,
       firedAt,
@@ -123,7 +119,7 @@ function parseBurnedAreas(
       commune: xmlText(block, "COMMUNE")
         ? decodeXml(xmlText(block, "COMMUNE") as string)
         : null,
-      areaHectares: Number.isFinite(rawArea) ? rawArea : null,
+      areaHectares: Number.isFinite(rawArea) && rawArea >= 0 ? rawArea : null,
       boundaryPointCount: polygons.reduce(
         (total, polygon) => total + polygon.length,
         0,
@@ -172,12 +168,11 @@ function buildEffisFilter(
 }
 
 export async function GET(request: NextRequest) {
-  const requestedCountry = request.nextUrl.searchParams.get("country");
-  const country = getCountry(
-    isCountryCode(requestedCountry)
-      ? requestedCountry
-      : DEFAULT_COUNTRY_CODE,
-  );
+  const requestedCountry = request.nextUrl.searchParams.get("country") ?? DEFAULT_COUNTRY_CODE;
+  if (!isCountryCode(requestedCountry)) {
+    return NextResponse.json({ error: "Pays invalide." }, { status: 400 });
+  }
+  const country = getCountry(requestedCountry);
   if (!country.coverage.effis) {
     return NextResponse.json({
       areas: [],
@@ -228,11 +223,13 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(18_000),
     });
     const xml = await response.text();
-    if (!response.ok || xml.includes("<ServiceException")) {
+    if (!response.ok || xml.includes("<ServiceException") ||
+        !/<(?:wfs:)?FeatureCollection\b/.test(xml) ||
+        !/(?:<\/(?:wfs:)?FeatureCollection\s*>|<(?:wfs:)?FeatureCollection\b[^>]*\/>)/.test(xml)) {
       throw new Error(`EFFIS WFS ${response.status}`);
     }
 
-    const areas = parseBurnedAreas(xml, country.code);
+    const areas = parseBurnedAreas(xml, country.code, since, until);
     return NextResponse.json(
       {
         areas,
